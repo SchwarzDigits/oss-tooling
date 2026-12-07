@@ -41,6 +41,32 @@ excludes:
 	}
 }
 
+func TestLoadInventory_Keep(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "inventory.yml")
+	body := "keep:\n  SchwarzIT/geofeeds: Data in the RIPE database\n"
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	cfg, err := LoadInventory(path)
+	if err != nil {
+		t.Fatalf("LoadInventory: %v", err)
+	}
+	if got := cfg.Keep["SchwarzIT/geofeeds"]; got != "Data in the RIPE database" {
+		t.Errorf("Keep[SchwarzIT/geofeeds] = %q", got)
+	}
+
+	for _, bad := range []string{"keep:\n  geofeeds: no org\n", "keep:\n  SchwarzIT/geofeeds: \"\"\n"} {
+		if err := os.WriteFile(path, []byte(bad), 0o644); err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+		if _, err := LoadInventory(path); err == nil {
+			t.Errorf("expected an error for %q", bad)
+		}
+	}
+}
+
 func TestLoadInventoryOrEmpty_MissingFile(t *testing.T) {
 	t.Parallel()
 

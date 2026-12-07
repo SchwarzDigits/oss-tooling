@@ -13,7 +13,7 @@ func TestGenerateReport_FromFixtures(t *testing.T) {
 	t.Parallel()
 
 	out := filepath.Join(t.TempDir(), "summary.md")
-	if err := GenerateReport("testdata", out, ""); err != nil {
+	if err := GenerateReport("testdata", out, ReportOptions{}); err != nil {
 		t.Fatalf("GenerateReport: %v", err)
 	}
 
@@ -24,7 +24,7 @@ func TestGenerateReport_FromFixtures(t *testing.T) {
 	got := string(body)
 
 	mustContain(t, got, "# OSS Inventory Report")
-	mustContain(t, got, "**Status:**")
+	mustContain(t, got, "**Status** of own public repositories")
 	mustContain(t, got, "## Per-organization totals")
 	mustContain(t, got, "## Compliance status")
 	mustContain(t, got, "## Action: Public repos missing a LICENSE")
@@ -41,24 +41,26 @@ func TestGenerateReport_FromFixtures(t *testing.T) {
 	mustNotContain(t, got, "## Changes since previous snapshot")
 
 	// Per-org table uses the unified Active/Stale/Archived columns.
-	mustContain(t, got, "| Active | Stale | Archived | Total | With LICENSE | Compliance WF |")
+	mustContain(t, got, "| Active | Stale | Archived | Total | Own public | With LICENSE | Compliance WF |")
 
-	// Status header percentages now use "active repos" denominator and
-	// the license bullet carries an "overall" fragment.
-	mustContain(t, got, "active repos (")
-	mustContain(t, got, "— overall:")
+	// Status header percentages use active own public repos as the
+	// denominator and the license bullet adds the stale ones.
+	mustContain(t, got, "active own public repos (")
+	mustContain(t, got, "— including stale:")
+	mustContain(t, got, "Security policy:")
+	mustContain(t, got, "Default branch protected:")
 
 	// Methodology hints. Migration Priority and Archive use the shortened
 	// versions that defer to the Status definitions footer.
 	mustContain(t, got, "_Sorted by last push descending. Recently active repos appear first")
 	mustContain(t, got, "Status is \"active\" or \"stale\"")
-	mustContain(t, got, "_Stale repos and triage hints to support archive/keep decisions.")
+	mustContain(t, got, "_Stale repos, private ones included, and triage hints to support archive/keep decisions.")
 
 	// Specific fixtures appear in their expected sections.
-	mustContain(t, got, "lonely-repo")     // public, no license -> Action section
-	mustContain(t, got, "ancient-stuff")   // stale -> Archive candidates
-	mustContain(t, got, "platform-cli")    // active no-compliance -> Migration Priority
-	mustContain(t, got, "oss-tooling")     // Compliance status row
+	mustContain(t, got, "lonely-repo")   // public, no license -> Action section
+	mustContain(t, got, "ancient-stuff") // stale -> Archive candidates
+	mustContain(t, got, "platform-cli")  // active no-compliance -> Migration Priority
+	mustContain(t, got, "oss-tooling")   // Compliance status row
 
 	// Per-org totals row should reflect the fixture counts.
 	mustContain(t, got, "| SchwarzDigits |")
@@ -293,13 +295,13 @@ func TestGenerateReport_WithDiffFrom(t *testing.T) {
 		SchemaVersion: 1,
 		Repositories: []Repository{{
 			Org: "SchwarzDigits", Name: "oss-tooling",
-			FullName: "SchwarzDigits/oss-tooling",
+			FullName:   "SchwarzDigits/oss-tooling",
 			Visibility: "public",
-			URL: "https://github.com/SchwarzDigits/oss-tooling",
+			URL:        "https://github.com/SchwarzDigits/oss-tooling",
 			HasLicense: true, LicenseSPDXID: "Apache-2.0",
 			UsesComplianceWorkflow: false,
-			PushedAt:    time.Date(2026, 3, 30, 0, 0, 0, 0, time.UTC),
-			CollectedAt: time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC),
+			PushedAt:               time.Date(2026, 3, 30, 0, 0, 0, 0, time.UTC),
+			CollectedAt:            time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC),
 		}},
 	}
 	body, _ := json.MarshalIndent(prev, "", "  ")
@@ -308,7 +310,7 @@ func TestGenerateReport_WithDiffFrom(t *testing.T) {
 	}
 
 	out := filepath.Join(t.TempDir(), "summary.md")
-	if err := GenerateReport("testdata", out, prevDir); err != nil {
+	if err := GenerateReport("testdata", out, ReportOptions{DiffFrom: prevDir}); err != nil {
 		t.Fatalf("GenerateReport: %v", err)
 	}
 	got, err := os.ReadFile(out)
@@ -321,12 +323,70 @@ func TestGenerateReport_WithDiffFrom(t *testing.T) {
 	mustContain(t, s, "New repos since previous snapshot:")
 }
 
+func TestGenerateReport_KeepAndArchived(t *testing.T) {
+	t.Parallel()
+
+	now := time.Now().UTC()
+	in := t.TempDir()
+	inv := OrgInventory{
+		Org: "Org", CollectedAt: now, SchemaVersion: 1,
+		Repositories: []Repository{
+			{Org: "Org", Name: "kept", FullName: "Org/kept", Visibility: "public", HasLicense: true,
+				PushedAt: now.AddDate(-3, 0, 0), CollectedAt: now},
+			{Org: "Org", Name: "forgotten", FullName: "Org/forgotten", Visibility: "public", HasLicense: true,
+				PushedAt: now.AddDate(-3, 0, 0), CollectedAt: now},
+			{Org: "Org", Name: "gone-quiet", FullName: "Org/gone-quiet", Visibility: "public", IsArchived: true,
+				UsesComplianceWorkflow: true, Stars: 999, PrimaryLang: "Cobol",
+				PushedAt: now.AddDate(-3, 0, 0), CollectedAt: now},
+			{Org: "Org", Name: "live", FullName: "Org/live", Visibility: "public", HasLicense: true,
+				HasSecurity: true, DefaultBranchProtected: true, PushedAt: now, CollectedAt: now},
+			{Org: "Org", Name: "a-fork", FullName: "Org/a-fork", Visibility: "public", IsFork: true,
+				PushedAt: now, CollectedAt: now},
+			{Org: "Org", Name: "secret", FullName: "Org/secret", Visibility: "private",
+				PushedAt: now, CollectedAt: now},
+		},
+	}
+	body, _ := json.Marshal(inv)
+	if err := os.WriteFile(filepath.Join(in, "Org.json"), body, 0o644); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	out := filepath.Join(t.TempDir(), "summary.md")
+	opts := ReportOptions{Keep: map[string]string{"Org/kept": "Still referenced by partners"}}
+	if err := GenerateReport(in, out, opts); err != nil {
+		t.Fatalf("GenerateReport: %v", err)
+	}
+	b, _ := os.ReadFile(out)
+	got := string(b)
+
+	archive := sliceBetween(got, "## Archive candidates", "### Kept on purpose")
+	if strings.Contains(archive, "[kept]") || !strings.Contains(archive, "[forgotten]") {
+		t.Errorf("archive candidates should list forgotten but not kept:\n%s", archive)
+	}
+	mustContain(t, got, "| Org | [kept](")
+	mustContain(t, got, "| Still referenced by partners |")
+
+	// The archived repo is counted, but nowhere else.
+	mustContain(t, got, "| Org | 3 | 2 | 1 | 6 | 3 | 3 | 1 |")
+	for _, section := range []string{"## Compliance status", "## Primary languages", "## Top 20 most-starred repositories"} {
+		if strings.Contains(sliceBetween(got, section, "\n## "), "gone-quiet") || strings.Contains(sliceBetween(got, section, "\n## "), "Cobol") {
+			t.Errorf("archived repo leaks into %s", section)
+		}
+	}
+
+	// Only "live" is an active own public repo: the fork and the private
+	// repo stay out of the header.
+	mustContain(t, got, "Compliance workflow adoption: **0 / 1 active own public repos (0%)** (Org 0 / 1)")
+	mustContain(t, got, "Security policy: **1 / 1 active own public repos (100%)**")
+	mustContain(t, got, "Default branch protected: **1 / 1 active own public repos (100%)**")
+	mustContain(t, got, "License compliance: **1 / 1 active own public repos (100%) — including stale: 3 / 3 (100%)**")
+}
+
 func TestGenerateReport_EmptyInput(t *testing.T) {
 	t.Parallel()
 
 	in := t.TempDir()
 	out := filepath.Join(t.TempDir(), "summary.md")
-	if err := GenerateReport(in, out, ""); err != nil {
+	if err := GenerateReport(in, out, ReportOptions{}); err != nil {
 		t.Fatalf("GenerateReport: %v", err)
 	}
 
@@ -347,7 +407,7 @@ func TestGenerateReport_SkipsInvalidJSON(t *testing.T) {
 		t.Fatalf("seed bogus: %v", err)
 	}
 	out := filepath.Join(t.TempDir(), "summary.md")
-	if err := GenerateReport(in, out, ""); err != nil {
+	if err := GenerateReport(in, out, ReportOptions{}); err != nil {
 		t.Fatalf("GenerateReport should not fail on invalid JSON: %v", err)
 	}
 	if _, err := os.Stat(out); err != nil {

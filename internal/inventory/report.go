@@ -26,17 +26,21 @@ type reportData struct {
 	HasDiff      bool
 	DiffMarkdown string
 
-	StatusComplianceAdoption    string
-	StatusComplianceDelta       string
-	StatusLicense               string
-	StatusLicenseDelta          string
-	StatusSecretsVulnSummary    string
-	StatusLicenseChecksSummary  string
-	StatusActiveCount           int
-	StatusActiveDelta           string
-	HasActiveCountDelta         bool
-	StatusNewSincePrev          int
-	StatusArchivedSincePrev     int
+	StatusComplianceAdoption   string
+	StatusComplianceByOrg      string
+	StatusComplianceDelta      string
+	StatusLicense              string
+	StatusLicenseDelta         string
+	StatusSecretsVulnSummary   string
+	StatusLicenseChecksSummary string
+	StatusActiveCount          int
+	StatusActiveDelta          string
+	HasActiveCountDelta        bool
+	StatusNewSincePrev         int
+	StatusNewlyPublicSincePrev int
+	StatusArchivedSincePrev    int
+	StatusSecurityPolicy       string
+	StatusBranchProtection     string
 
 	Orgs   []orgRow
 	Totals totalRow
@@ -47,6 +51,7 @@ type reportData struct {
 	MissingLicensePublic []missingLicenseRow
 	MigrationPriority    []migrationPriorityRow
 	ArchiveCandidates    []archiveRow
+	Kept                 []keptRow
 
 	Languages []langRow
 	TopStars  []topStarRow
@@ -58,6 +63,7 @@ type orgRow struct {
 	Stale          int
 	Archived       int
 	Total          int
+	OwnPublic      int
 	WithLicense    int
 	UsesCompliance int
 }
@@ -67,6 +73,7 @@ type totalRow struct {
 	Stale          int
 	Archived       int
 	Total          int
+	OwnPublic      int
 	WithLicense    int
 	UsesCompliance int
 }
@@ -111,6 +118,14 @@ type archiveRow struct {
 	Hint     string
 }
 
+type keptRow struct {
+	Org      string
+	Name     string
+	URL      string
+	PushedAt time.Time
+	Reason   string
+}
+
 type langRow struct {
 	Name  string
 	Count int
@@ -123,12 +138,22 @@ type topStarRow struct {
 	Forks int
 }
 
+// ReportOptions holds the optional inputs of GenerateReport.
+type ReportOptions struct {
+	// DiffFrom is a previous snapshot (file or directory). When set, a
+	// "Changes since previous snapshot" section is rendered near the top.
+	DiffFrom string
+	// Keep maps "<org>/<repo>" to the reason a stale repository stays
+	// unarchived. Those repositories leave the archive candidates and are
+	// listed with their reason instead.
+	Keep map[string]string
+}
+
 // GenerateReport reads OrgInventory JSON files from inputDir and writes a
-// Markdown summary to outputPath (atomic tmp+rename). When diffFromPath is
-// non-empty, a "Changes since previous snapshot" section is rendered near
-// the top using ComputeDiff against that older snapshot. Files that fail
-// to parse are skipped with a warning log.
-func GenerateReport(inputDir, outputPath, diffFromPath string) error {
+// Markdown summary to outputPath (atomic tmp+rename). Files that fail to
+// parse are skipped with a warning log.
+func GenerateReport(inputDir, outputPath string, opts ReportOptions) error {
+	diffFromPath := opts.DiffFrom
 	logger := slog.Default()
 
 	matches, err := filepath.Glob(filepath.Join(inputDir, "*.json"))
@@ -178,6 +203,7 @@ func GenerateReport(inputDir, outputPath, diffFromPath string) error {
 			data.HasDiff = true
 			data.DiffMarkdown = strings.TrimRight(stripDiffHeader(RenderDiffMarkdown(diff)), "\n") + "\n"
 			data.StatusNewSincePrev = len(diff.Added)
+			data.StatusNewlyPublicSincePrev = len(diff.NewlyPublic())
 			data.StatusArchivedSincePrev = len(diff.Archived)
 		}
 	}
@@ -189,7 +215,11 @@ func GenerateReport(inputDir, outputPath, diffFromPath string) error {
 	// the per-org table and the active-denominator percentages in the
 	// status header.
 	langCounts := map[string]int{}
-	var activeUsesCompliance, activeWithLicense int
+	// The status header covers own public repositories only, see
+	// ownPublic. "scoped" counts are over those that are active.
+	var scopedActive, scopedCompliance, scopedLicense, scopedSecurity, scopedProtected int
+	var ownPublicAll, ownPublicLicense int
+	scopedByOrg := map[string][2]int{} // org -> {with compliance workflow, active}
 	for _, r := range allRepos {
 		idx, ok := orgIndex[r.Org]
 		if !ok {
@@ -215,30 +245,59 @@ func GenerateReport(inputDir, outputPath, diffFromPath string) error {
 		if r.HasLicense {
 			row.WithLicense++
 			data.Totals.WithLicense++
-			if status == "active" {
-				activeWithLicense++
-			}
 		}
 		if r.UsesComplianceWorkflow {
 			row.UsesCompliance++
 			data.Totals.UsesCompliance++
+		}
+		if ownPublic(r) && status != "archived" {
+			row.OwnPublic++
+			data.Totals.OwnPublic++
+			ownPublicAll++
+			if r.HasLicense {
+				ownPublicLicense++
+			}
 			if status == "active" {
-				activeUsesCompliance++
+				scopedActive++
+				c := scopedByOrg[r.Org]
+				c[1]++
+				if r.UsesComplianceWorkflow {
+					scopedCompliance++
+					c[0]++
+				}
+				scopedByOrg[r.Org] = c
+				if r.HasLicense {
+					scopedLicense++
+				}
+				if r.HasSecurity {
+					scopedSecurity++
+				}
+				if r.DefaultBranchProtected {
+					scopedProtected++
+				}
 			}
 		}
-		if lang := r.PrimaryLang; lang != "" {
+		if lang := r.PrimaryLang; lang != "" && status != "archived" {
 			langCounts[lang]++
 		}
 	}
 	data.Orgs = orgs
-	data.StatusActiveCount = data.Totals.Active
+	data.StatusActiveCount = scopedActive
 
-	// Status-header percentages use the active count as denominator —
-	// stale and archived repos can't realistically be onboarded, and
-	// including them understates real adoption progress.
-	data.StatusComplianceAdoption = formatActiveRatio(activeUsesCompliance, data.Totals.Active)
-	data.StatusLicense = formatActiveAndOverall(activeWithLicense, data.Totals.Active,
-		data.Totals.WithLicense, data.Totals.Total)
+	// Status-header percentages use active own public repos as the
+	// denominator: stale repos can't realistically be onboarded, and
+	// private repos and forks are outside the program's goal.
+	data.StatusComplianceAdoption = formatActiveRatio(scopedCompliance, scopedActive)
+	var byOrg []string
+	for _, o := range orgs {
+		if c, ok := scopedByOrg[o.Name]; ok {
+			byOrg = append(byOrg, fmt.Sprintf("%s %d / %d", o.Name, c[0], c[1]))
+		}
+	}
+	data.StatusComplianceByOrg = strings.Join(byOrg, ", ")
+	data.StatusLicense = formatActiveAndOverall(scopedLicense, scopedActive, ownPublicLicense, ownPublicAll)
+	data.StatusSecurityPolicy = formatActiveRatio(scopedSecurity, scopedActive)
+	data.StatusBranchProtection = formatActiveRatio(scopedProtected, scopedActive)
 
 	if data.HasDiff {
 		data.StatusComplianceDelta = formatDelta(
@@ -255,7 +314,7 @@ func GenerateReport(inputDir, outputPath, diffFromPath string) error {
 
 	var secretsVulnChecks, licenseChecks []ComplianceCheck
 	for _, r := range allRepos {
-		if !r.UsesComplianceWorkflow {
+		if !r.UsesComplianceWorkflow || r.IsArchived {
 			continue
 		}
 		checks := r.ComplianceChecks
@@ -306,7 +365,7 @@ func GenerateReport(inputDir, outputPath, diffFromPath string) error {
 	data.StatusLicenseChecksSummary = formatChecksSummary(licenseChecks, now, true)
 
 	for _, r := range allRepos {
-		if r.HasLicense || r.Visibility != "public" {
+		if r.HasLicense || r.Visibility != "public" || r.IsArchived {
 			continue
 		}
 		data.MissingLicensePublic = append(data.MissingLicensePublic, missingLicenseRow{
@@ -350,6 +409,16 @@ func GenerateReport(inputDir, outputPath, diffFromPath string) error {
 		if repoStatus(r, staleCutoff) != "stale" {
 			continue
 		}
+		if reason, ok := opts.Keep[r.FullName]; ok {
+			data.Kept = append(data.Kept, keptRow{
+				Org:      r.Org,
+				Name:     r.Name,
+				URL:      r.URL,
+				PushedAt: r.PushedAt,
+				Reason:   reason,
+			})
+			continue
+		}
 		data.ArchiveCandidates = append(data.ArchiveCandidates, archiveRow{
 			Org:      r.Org,
 			Name:     r.Name,
@@ -363,6 +432,9 @@ func GenerateReport(inputDir, outputPath, diffFromPath string) error {
 	sort.Slice(data.ArchiveCandidates, func(i, j int) bool {
 		return data.ArchiveCandidates[i].PushedAt.Before(data.ArchiveCandidates[j].PushedAt)
 	})
+	sort.Slice(data.Kept, func(i, j int) bool {
+		return data.Kept[i].Org+"/"+data.Kept[i].Name < data.Kept[j].Org+"/"+data.Kept[j].Name
+	})
 
 	for name, count := range langCounts {
 		data.Languages = append(data.Languages, langRow{Name: name, Count: count})
@@ -374,8 +446,12 @@ func GenerateReport(inputDir, outputPath, diffFromPath string) error {
 		return data.Languages[i].Name < data.Languages[j].Name
 	})
 
-	starSorted := make([]Repository, len(allRepos))
-	copy(starSorted, allRepos)
+	starSorted := make([]Repository, 0, len(allRepos))
+	for _, r := range allRepos {
+		if !r.IsArchived {
+			starSorted = append(starSorted, r)
+		}
+	}
 	sort.Slice(starSorted, func(i, j int) bool {
 		if starSorted[i].Stars != starSorted[j].Stars {
 			return starSorted[i].Stars > starSorted[j].Stars
@@ -449,16 +525,16 @@ func formatRatio(n, total int) string {
 	return fmt.Sprintf("%d / %d repos (%d%%)", n, total, pct)
 }
 
-// formatActiveRatio is formatRatio specialized to the "active" denominator
-// used in the status header. Spelling out "active repos" in the rendered
-// string is what makes the percentage interpretable to a reader who
-// hasn't seen the Status definitions footer yet.
+// formatActiveRatio is formatRatio specialized to the denominator used in
+// the status header, active own public repos. Spelling it out in the
+// rendered string is what makes the percentage interpretable to a reader
+// who hasn't seen the Status definitions footer yet.
 func formatActiveRatio(n, activeTotal int) string {
 	if activeTotal == 0 {
-		return fmt.Sprintf("%d / %d active repos (0%%)", n, activeTotal)
+		return fmt.Sprintf("%d / %d active own public repos (0%%)", n, activeTotal)
 	}
 	pct := int(math.Round(100 * float64(n) / float64(activeTotal)))
-	return fmt.Sprintf("%d / %d active repos (%d%%)", n, activeTotal, pct)
+	return fmt.Sprintf("%d / %d active own public repos (%d%%)", n, activeTotal, pct)
 }
 
 // formatActiveAndOverall is used for license compliance — legal obligation
@@ -471,7 +547,7 @@ func formatActiveAndOverall(activeN, activeTotal, overallN, overallTotal int) st
 	if overallTotal > 0 {
 		overallPct = int(math.Round(100 * float64(overallN) / float64(overallTotal)))
 	}
-	return fmt.Sprintf("%s — overall: %d / %d (%d%%)", active, overallN, overallTotal, overallPct)
+	return fmt.Sprintf("%s — including stale: %d / %d (%d%%)", active, overallN, overallTotal, overallPct)
 }
 
 // formatDelta renders "+N" / "-N" / "unchanged" for status-bullet deltas.
@@ -486,37 +562,37 @@ func formatDelta(d int) string {
 	}
 }
 
-// countActive returns how many repos in the slice are currently active
-// (not archived, pushed within staleCutoff). Used for the active-count
+// countActive returns how many own public repos in the slice are currently
+// active (not archived, pushed within staleCutoff). Used for the active-count
 // delta in the status header.
 func countActive(repos []Repository, staleCutoff time.Time) int {
 	n := 0
 	for _, r := range repos {
-		if repoStatus(r, staleCutoff) == "active" {
+		if ownPublic(r) && repoStatus(r, staleCutoff) == "active" {
 			n++
 		}
 	}
 	return n
 }
 
-// countActiveCompliance returns how many active repos use the central
+// countActiveCompliance returns how many active own public repos use the central
 // compliance workflow. Active-only is what the diff delta should compare,
 // since adoption progress is only meaningful among onboardable repos.
 func countActiveCompliance(repos []Repository, staleCutoff time.Time) int {
 	n := 0
 	for _, r := range repos {
-		if r.UsesComplianceWorkflow && repoStatus(r, staleCutoff) == "active" {
+		if r.UsesComplianceWorkflow && ownPublic(r) && repoStatus(r, staleCutoff) == "active" {
 			n++
 		}
 	}
 	return n
 }
 
-// countActiveLicense returns how many active repos have a LICENSE file.
+// countActiveLicense returns how many active own public repos have a LICENSE file.
 func countActiveLicense(repos []Repository, staleCutoff time.Time) int {
 	n := 0
 	for _, r := range repos {
-		if r.HasLicense && repoStatus(r, staleCutoff) == "active" {
+		if r.HasLicense && ownPublic(r) && repoStatus(r, staleCutoff) == "active" {
 			n++
 		}
 	}
@@ -729,4 +805,11 @@ func repoStatus(r Repository, staleCutoff time.Time) string {
 		return "stale"
 	}
 	return "active"
+}
+
+// ownPublic reports whether a repository is in the program's goal: public
+// and not a fork. Forks carry someone else's code, whose findings we cannot
+// fix; private repositories publish nothing.
+func ownPublic(r Repository) bool {
+	return r.Visibility == "public" && !r.IsFork
 }

@@ -69,6 +69,11 @@ output/
 output/summary.md   # produced by `inventory report`
 ```
 
+The nightly workflow (`.github/workflows/inventory.yml`) copies the
+snapshot and the report to the private `oss-inventory` repository. There
+it keeps every snapshot and report of the last 30 days and, from before,
+the first of each month; the git history keeps the rest.
+
 The per-repo JSON schema includes a `compliance_checks` object (with
 `secrets_vuln` and `license` sub-objects, each carrying `status`,
 `completed_at`, and `url`) and a likely-owner hint (`likely_owner`,
@@ -84,8 +89,8 @@ boundary on the upgrade.
 
 ### Configuration
 
-`config/inventory.yml` drives both which orgs are scanned and which
-repos are excluded:
+`config/inventory.yml` drives which orgs are scanned, which repos are
+excluded and which stale repos are kept on purpose:
 
 ```yaml
 orgs:
@@ -94,6 +99,8 @@ orgs:
 excludes:
   - "*/.github"                      # any-org pattern
   - SchwarzDigits/oss-compliance     # exact org/name pattern
+keep:
+  SchwarzIT/geofeeds: Data in the RIPE database, updated 1–4 times a year.
 ```
 
 `orgs` are the default list scanned by `osstool inventory run`; the
@@ -106,6 +113,11 @@ a name across any org. Comparisons are case-sensitive.
 Point at a different config with `--config <path>`. The CLI works
 without the file present — a missing config is logged and treated as
 "no defaults", in which case `--orgs` becomes mandatory.
+
+`keep` maps `<org>/<repo>` to the reason a stale repo stays unarchived.
+The report lists those repos with their reason under **Kept on purpose**
+instead of among the archive candidates. `inventory report` reads the
+same file (`--config`).
 
 Excluded repos are dropped at collection time, so they never appear in
 the per-org JSON snapshots or the report. Snapshots taken before a repo
@@ -122,11 +134,36 @@ Candidates section. The report's **Status definitions** footer at the
 end of the report spells out the rules in one place; section
 methodology hints reference the footer rather than restating them.
 
-Status header percentages use the active count as the denominator —
-stale and archived repos can't realistically be onboarded, so including
-them would understate adoption progress. The license-compliance bullet
-also surfaces the overall ratio (across all statuses), since legal
-obligation isn't excused by stale status.
+The status header covers **own public repos**: public and not a fork.
+Private repos publish nothing, and forks carry code whose findings we
+cannot fix; both still appear in the tables. Header percentages use the
+active own public repos as the denominator — stale and archived repos
+can't realistically be onboarded, so including them would understate
+adoption progress. The license-compliance bullet also surfaces the ratio
+including stale repos, since legal obligation isn't excused by stale
+status. The header also shows the share with a security policy and with
+a protected default branch.
+
+Archived repos are collected, so that the per-org table counts them and
+the diff can tell an archived repo from a deleted one, but they are not
+enriched and appear in no other section.
+
+Community health files (`SECURITY`, `CONTRIBUTING`, `CODE_OF_CONDUCT`)
+count wherever GitHub looks for them: the repo root, `.github/` and
+`docs/`, and otherwise the organization's public `.github` repository.
+`community_files_from_org` in the snapshot names the files a repo
+inherits.
+
+Default-branch protection is read with endpoints that need read access
+only: the branch's `protected` flag and the rules of the active rulesets
+for the branch, organization rulesets included. `branch_protection_source`
+is `ruleset` or `branch_rule`. Private repos on GitHub Free have no
+rulesets; that counts as "no rulesets", not as an error.
+
+With `--diff-from`, the report starts with the changes since that
+snapshot. **Became public** lists repos added as public or made public:
+nobody has reviewed what they publish yet. The nightly workflow compares
+with the newest snapshot of an earlier day.
 
 The central Compliance workflow has three jobs:
 `secret-and-vuln-scan`, `decide-ort`, and `license-and-sbom`. Only

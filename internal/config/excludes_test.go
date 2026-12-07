@@ -17,15 +17,15 @@ func TestExcludes_IsExcluded(t *testing.T) {
 		org, repo string
 		want      bool
 	}{
-		{"SchwarzDigits", ".github", true},                  // wildcard match
-		{"SchwarzIT", ".github", true},                       // wildcard match across orgs
-		{"SchwarzDigits", "oss-compliance", true},            // exact match
-		{"SchwarzDigits", "oss-inventory", true},             // exact match
-		{"SchwarzDigits", "OSS-Compliance", false},           // case-sensitive
-		{"OtherOrg", "oss-compliance", false},                // exact match scoped to org
-		{"SchwarzDigits", "oss-tooling", false},              // not excluded
-		{"SchwarzIT", "platform-cli", false},                 // not excluded
-		{"SchwarzDigits", "github", false},                   // pattern is `*/.github` not `*/github`
+		{"SchwarzDigits", ".github", true},         // wildcard match
+		{"SchwarzIT", ".github", true},             // wildcard match across orgs
+		{"SchwarzDigits", "oss-compliance", true},  // exact match
+		{"SchwarzDigits", "oss-inventory", true},   // exact match
+		{"SchwarzDigits", "OSS-Compliance", false}, // case-sensitive
+		{"OtherOrg", "oss-compliance", false},      // exact match scoped to org
+		{"SchwarzDigits", "oss-tooling", false},    // not excluded
+		{"SchwarzIT", "platform-cli", false},       // not excluded
+		{"SchwarzDigits", "github", false},         // pattern is `*/.github` not `*/github`
 	}
 	for _, tc := range cases {
 		tc := tc

@@ -63,6 +63,7 @@ func (c *Collector) Run(ctx context.Context, orgs []string) (Summary, error) {
 			}
 			return summary, fmt.Errorf("list repositories for %q: %w", org, err)
 		}
+		applyOrgDefaults(repos)
 		listed := len(repos)
 		repos = filterExcluded(repos, c.Exclude)
 		repos = filterByPredicate(repos, c.IsExcluded)

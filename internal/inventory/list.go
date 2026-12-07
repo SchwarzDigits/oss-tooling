@@ -160,6 +160,29 @@ func translateNode(n gh.OrgRepoNode, org string, now time.Time) Repository {
 	}
 	r.HasLicense = hasLicenseFile || n.LicenseInfo.SpdxID != ""
 
+	// Community health files count in .github/ and docs/ as well, as on
+	// GitHub. A LICENSE there does not: GitHub reads it from the root only.
+	for _, tree := range [][]struct{ Name, Type string }{
+		n.DotGithubTree.Tree.Entries,
+		n.DocsTree.Tree.Entries,
+	} {
+		for _, e := range tree {
+			if e.Type != "blob" {
+				continue
+			}
+			switch classifyRootEntry(e.Name) {
+			case rootDocReadme:
+				r.HasReadme = true
+			case rootDocSecurity:
+				r.HasSecurity = true
+			case rootDocContributing:
+				r.HasContributing = true
+			case rootDocCodeOfConduct:
+				r.HasCodeOfConduct = true
+			}
+		}
+	}
+
 	// Workflows tree: file names + compliance-workflow detection. The first
 	// matching file wins for ComplianceWorkflowFile; subsequent matches are
 	// rare in practice (repos don't usually wire two callers to the same
@@ -189,4 +212,47 @@ func translateNode(n gh.OrgRepoNode, org string, now time.Time) Repository {
 	}
 
 	return r
+}
+
+// Names of the community health files in CommunityFilesFromOrg.
+const (
+	communitySecurity      = "SECURITY"
+	communityContributing  = "CONTRIBUTING"
+	communityCodeOfConduct = "CODE_OF_CONDUCT"
+)
+
+// applyOrgDefaults gives repositories the community health files of the
+// organization's public .github repository where they have none of their
+// own, as GitHub does when it shows them. It records which files came from
+// the organization in CommunityFilesFromOrg. repos must still contain the
+// .github repository, i.e. this runs before excludes are applied.
+func applyOrgDefaults(repos []Repository) {
+	var defaults *Repository
+	for i := range repos {
+		if strings.EqualFold(repos[i].Name, ".github") && repos[i].Visibility == "public" && !repos[i].IsArchived {
+			defaults = &repos[i]
+			break
+		}
+	}
+	if defaults == nil {
+		return
+	}
+	for i := range repos {
+		r := &repos[i]
+		if r == defaults {
+			continue
+		}
+		if !r.HasSecurity && defaults.HasSecurity {
+			r.HasSecurity = true
+			r.CommunityFilesFromOrg = append(r.CommunityFilesFromOrg, communitySecurity)
+		}
+		if !r.HasContributing && defaults.HasContributing {
+			r.HasContributing = true
+			r.CommunityFilesFromOrg = append(r.CommunityFilesFromOrg, communityContributing)
+		}
+		if !r.HasCodeOfConduct && defaults.HasCodeOfConduct {
+			r.HasCodeOfConduct = true
+			r.CommunityFilesFromOrg = append(r.CommunityFilesFromOrg, communityCodeOfConduct)
+		}
+	}
 }

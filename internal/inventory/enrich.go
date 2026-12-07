@@ -16,9 +16,15 @@ func enrichRepo(ctx context.Context, c *gh.Clients, r *Repository) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	// An archived repository is read-only and only counted; its branch
+	// rules, checks and owners no longer matter.
+	if r.IsArchived {
+		return nil
+	}
 
 	res := gh.GetDefaultBranchProtection(ctx, c.REST, r.Org, r.Name, r.DefaultBranch)
 	r.DefaultBranchProtected = res.Protected
+	r.BranchProtectionSource = res.Source
 	r.BranchProtectionError = res.ErrMessage
 
 	logger := slog.Default()
