@@ -48,6 +48,70 @@ jobs:
       - name: Generate report
         run: ./bin/osstool inventory report --input ./output/latest --output ./output/summary.md
 
+      - name: Open, update or close the compliance alert issue
+        # Keeps exactly one open issue in oss-inventory that lists every repo
+        # using the central compliance workflow whose checks need attention:
+        # a failed check, a check that never ran, or a license check older
+        # than MAX_AGE_DAYS (the weekly schedule has stopped, e.g. because
+        # GitHub disabled it after 60 days of repository inactivity).
+        # A new issue notifies watchers; when the findings change, a comment
+        # is added so watchers are notified again; when everything is green,
+        # the issue is closed.
+        env:
+          GH_TOKEN: ${{ secrets.OSS_TOOLING_TOKEN }}
+          ALERT_REPO: SchwarzDigits/oss-inventory
+          ALERT_TITLE: Compliance alert
+          MAX_AGE_DAYS: '10'
+        run: |
+          set -euo pipefail
+
+          rows=$(jq -r --argjson now "$(date -u +%s)" --argjson maxdays "${MAX_AGE_DAYS}" '
+            .repositories[]
+            | select(.uses_compliance_workflow == true)
+            | . as $r
+            | ($r.compliance_checks // {}) as $c
+            | [ ($c | to_entries[] | select(.value.status == "failure") | "\(.key) check failed"),
+                ($c | to_entries[] | select(.value.status == "no_run") | "\(.key) check never ran"),
+                ($c.license // {} | select(.completed_at != null)
+                   | select(($now - (.completed_at | fromdateiso8601)) > ($maxdays * 86400))
+                   | "license check older than \($maxdays) days (schedule disabled?)")
+              ] as $findings
+            | select($findings | length > 0)
+            | "| [\($r.full_name)](\($r.url)) | \($findings | join("; ")) | \(($c.license.url // $c.secrets_vuln.url) as $u | if $u then "[run](\($u))" else "–" end) |"
+          ' output/latest/*.json | sort)
+
+          existing=$(gh issue list -R "${ALERT_REPO}" --state open \
+            --search "in:title \"${ALERT_TITLE}\"" --json number,title \
+            --jq 'map(select(.title == env.ALERT_TITLE)) | .[0].number // empty')
+
+          if [ -n "${rows}" ]; then
+            {
+              echo "Repositories using the central compliance workflow that need attention:"
+              echo
+              echo "| Repository | Finding | Last run |"
+              echo "|---|---|---|"
+              echo "${rows}"
+              echo
+              echo "_Maintained by the nightly inventory run. Closes automatically once all checks are green._"
+            } > alert.md
+
+            if [ -z "${existing}" ]; then
+              gh issue create -R "${ALERT_REPO}" --title "${ALERT_TITLE}" --body-file alert.md
+            else
+              old=$(gh issue view "${existing}" -R "${ALERT_REPO}" --json body --jq .body)
+              if [ "${old}" != "$(cat alert.md)" ]; then
+                gh issue edit "${existing}" -R "${ALERT_REPO}" --body-file alert.md
+                gh issue comment "${existing}" -R "${ALERT_REPO}" --body "Findings changed, see the updated list in the issue description."
+              else
+                echo "Findings unchanged, issue #${existing} left as is."
+              fi
+            fi
+          elif [ -n "${existing}" ]; then
+            gh issue close "${existing}" -R "${ALERT_REPO}" --comment "All compliance checks are green again."
+          else
+            echo "No findings, no open alert issue."
+          fi
+
       - name: Checkout oss-inventory
         uses: actions/checkout@v4
         with:
