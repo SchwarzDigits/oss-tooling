@@ -265,16 +265,15 @@ func recordCheckFlip(name, fromStatus, toStatus string, toFailure, toSuccess *[]
 	}
 }
 
-// isStale mirrors the rule used by collector.go and report.go: zero commits
-// in the last 365 days *and* a pushed_at older than 365 days. Using the
-// repo's own CollectedAt as "now" keeps the result stable across re-runs.
+// isStale mirrors the rule of the report: no activity (see LastActivity)
+// for a year. Using the repo's own CollectedAt as "now" keeps the result
+// stable across re-runs.
 func isStale(r Repository) bool {
 	now := r.CollectedAt
 	if now.IsZero() {
 		now = time.Now()
 	}
-	cutoff := now.Add(-365 * 24 * time.Hour)
-	return r.CommitsLast365d == 0 && r.PushedAt.Before(cutoff)
+	return r.LastActivity().Before(now.Add(-staleAfter))
 }
 
 func indexByFullName(repos []Repository) map[string]Repository {

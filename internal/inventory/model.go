@@ -75,6 +75,14 @@ type Repository struct {
 
 	ActiveContributors90d int `json:"active_contributors_90d"`
 
+	// LastCommitAt is the date of the newest commit on the default branch,
+	// LastHumanCommitAt of the newest one among the last 100 that a person
+	// made; zero when all of them are by bots. LatestReleaseAt is zero
+	// without releases. LastActivity combines them.
+	LastCommitAt      time.Time `json:"last_commit_at"`
+	LastHumanCommitAt time.Time `json:"last_human_commit_at"`
+	LatestReleaseAt   time.Time `json:"latest_release_at"`
+
 	Manifests []string `json:"manifests"`
 
 	CollectedAt time.Time `json:"collected_at"`

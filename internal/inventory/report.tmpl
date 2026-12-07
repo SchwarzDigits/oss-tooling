@@ -19,7 +19,7 @@
 {{ end }}
 ## Status
 
-_Active own public repos: public, not a fork, pushed in the last 12 months. Compliance checks: every repo with the workflow._
+_Active own public repos: public, not a fork, with activity in the last 12 months. Compliance checks: every repo with the workflow._
 
 | |{{ range .StatusOrgs }} {{ . }} |{{ end }} All |
 |---|{{ range .StatusOrgs }}---|{{ end }}---|
@@ -61,19 +61,19 @@ _Active own public repos: public, not a fork, pushed in the last 12 months. Comp
 _Active own public repos without the compliance workflow, most stars first._
 
 {{ if .Onboard -}}
-| Repository | ★ | Owner |
-|---|---:|---|
+| Repository | ★ | Activity | Owner |
+|---|---:|---|---|
 {{- range .Onboard }}
-| {{ .Repo }} | {{ .Stars }} | {{ .Owner }} |
+| {{ .Repo }} | {{ .Stars }} | {{ .Activity }} | {{ .Owner }} |
 {{- end }}
 {{ if .OnboardMore }}
 <details>
 <summary>{{ len .OnboardMore }} more</summary>
 
-| Repository | ★ | Owner |
-|---|---:|---|
+| Repository | ★ | Activity | Owner |
+|---|---:|---|---|
 {{- range .OnboardMore }}
-| {{ .Repo }} | {{ .Stars }} | {{ .Owner }} |
+| {{ .Repo }} | {{ .Stars }} | {{ .Activity }} | {{ .Owner }} |
 {{- end }}
 
 </details>
@@ -86,16 +86,19 @@ _Active own public repos without the compliance workflow, most stars first._
 
 ## Archive candidates
 
-_No push for over 12 months, private repos (🔒) included._
+_No activity for over 12 months, private repos (🔒) included._
 
 {{ if .ArchiveCandidates -}}
-| Repository | Last push | ★ | Suggestion |
+| Repository | Last activity | ★ | Suggestion |
 |---|---|---:|---|
 {{- range .ArchiveCandidates }}
-| {{ .Repo }} | {{ .LastPush }} | {{ .Stars }} | {{ .Suggestion }} |
+| {{ .Repo }} | {{ .Activity }} | {{ .Stars }} | {{ .Suggestion }} |
 {{- end }}
 {{ else -}}
 ✅ None.
+{{ end }}
+{{- if .GoingStale }}
+🟠 **Stale within three months:** {{ .GoingStale }}. Asking the owners now saves a decision later.
 {{ end }}
 {{- if .Kept }}
 Kept on purpose (`keep` in `config/inventory.yml`):
@@ -128,7 +131,10 @@ _Own public, private and forks count the repos not archived._
 <summary>How to read this report</summary>
 
 - **Own public repo:** public and not a fork. These are what the program is about; private repos and forks appear in the inventory and the archive candidates only.
-- **Active:** pushed in the last 12 months. **Stale:** not. **Archived:** archived on GitHub, counted only.
+- **Activity:** the last commit a person made on the default branch, or the latest release, whichever is newer. Bot commits (Dependabot, Renovate, GitHub Actions) and pushes to other branches do not count.
+- **Active:** activity in the last 12 months. **Stale:** not. **Archived:** archived on GitHub, counted only.
+- 🟢 under 3 months · 🟡 3–9 months · 🟠 9–12 months, stale soon · 🔴 over 12 months · 🤖 only bots push to it.
+- **Archive candidates:** after two years without activity, archive: public repos after an announcement with a deadline (with a README note first from 25 stars), private ones after a note to the last committer. Between one and two years, ask first.
 - **Security policy:** a `SECURITY.md` in the repo (root, `.github/` or `docs/`) or in the organization's public `.github` repo.
 - **Protected default branch:** a ruleset or a branch protection rule applies.
 - **Compliance checks green:** no failed check, no check that never ran, and a license check from the last 10 days.

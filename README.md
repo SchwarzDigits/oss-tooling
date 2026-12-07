@@ -170,17 +170,31 @@ details away (`<details>`), in this order:
 5. **Compliance checks:** one sentence; the table per repo is folded
    when all are green.
 6. **Next to onboard:** the five most-starred repos without the
-   workflow, the rest folded.
-7. **Archive candidates** and the repos kept on purpose.
+   workflow, with their activity, the rest folded.
+7. **Archive candidates**, the repos that turn stale within three
+   months, and the repos kept on purpose.
 8. Folded: the inventory of all repos, languages and stars, and how to
    read the report.
 
 The status table and most to-dos cover **own public repos**: public and
-not a fork, and active, i.e. pushed in the last 12 months. Private repos
+not a fork, and active, i.e. with activity in the last 12 months. Private repos
 publish nothing, and forks carry code whose findings we cannot fix; both
 still appear in the inventory and the archive candidates. Compliance
 checks count every repo with the workflow. Ages and the stale cutoff are
 measured from the time the snapshot was collected.
+
+**Activity** is the newer of the last commit a person made on the
+default branch (among the last 100) and the latest release. Bot commits
+(Dependabot, Renovate, GitHub Actions, any `[bot]`) and pushes to other
+branches do not count: a repo only Dependabot pushes to is not active.
+The report grades it 🟢 under 3 months, 🟡 3–9 months, 🟠 9–12 months
+(stale soon, listed under the archive candidates as an early warning),
+🔴 over 12 months (stale), and marks with 🤖 a repo pushed to well after
+its last activity. A stale repo without activity for two years is to be
+archived: a public one after an announcement with a deadline, with a
+README note first from 25 stars, a private one after a note to the last
+committer. Between one and two years, the owners are asked first.
+Snapshots taken before these fields existed fall back to the push date.
 
 Archived repos are collected, so that the per-org table counts them and
 the diff can tell an archived repo from a deleted one, but they are not

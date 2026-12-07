@@ -74,8 +74,17 @@ type OrgRepoNode struct {
 						}
 					}
 				} `graphql:"authors90d: history(since: $since90, first: 50)"`
+				// The last 100 commits, newest first, to find the last
+				// one a person made rather than a bot.
+				Recent struct {
+					Nodes []RecentCommit
+				} `graphql:"recent: history(first: 100)"`
 			} `graphql:"... on Commit"`
 		}
+	}
+
+	LatestRelease *struct {
+		PublishedAt githubv4.DateTime
 	}
 
 	RootTree struct {
@@ -119,6 +128,26 @@ type OrgRepoNode struct {
 			}
 		} `graphql:"... on Tree"`
 	} `graphql:"workflows: object(expression: \"HEAD:.github/workflows\")"`
+}
+
+// RecentCommit is one commit of a default branch's recent history.
+type RecentCommit struct {
+	CommittedDate githubv4.DateTime
+	Author        struct {
+		Name string
+		User struct {
+			Login string
+		}
+	}
+}
+
+// IsBot reports whether a bot made the commit: Dependabot, Renovate,
+// GitHub Actions or any other "[bot]" account.
+func (c RecentCommit) IsBot() bool {
+	if c.Author.User.Login != "" {
+		return isBot(c.Author.User.Login)
+	}
+	return isBot(c.Author.Name)
 }
 
 // orgReposQuery is the paginated GraphQL query used by ListOrgRepos. It
