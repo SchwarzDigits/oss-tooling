@@ -10,6 +10,7 @@
 orgs:
   - SchwarzDigits
   - SchwarzIT
+  - siegelkern
 
 # Repos excluded from inventory and reporting.
 #
@@ -42,3 +43,16 @@ archive_announced:
   SchwarzIT/go-template: 2027-01-15
   SchwarzIT/java-code-review: 2027-01-15
   SchwarzIT/kotlin-rfc9457-problem-details: 2027-01-15
+
+# Licenses approved for own public repos, as GitHub reports them.
+#
+# Permissive and public-domain licenses (license-classifications.yml of
+# oss-compliance) need no entry; any other license does, for the exact
+# repo and license ID. "NOASSERTION" approves a license text GitHub does
+# not recognize. A forbidden license cannot be approved.
+licenses_approved:
+  SchwarzDigits/kupferdraht: GPL-3.0 # approved 2026-12-07
+  SchwarzDigits/natrium: EUPL-1.2 # approved 2026-12-07
+  SchwarzDigits/natrium-demo: GPL-3.0 # approved 2026-12-07
+  SchwarzIT/geofeeds: NOASSERTION # DL-DE-Zero-2.0, approved 2026-12-07
+  SchwarzIT/kokain: NOASSERTION # MIT with a note on the Android robot, approved 2026-12-07

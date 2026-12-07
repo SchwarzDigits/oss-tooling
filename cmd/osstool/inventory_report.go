@@ -17,6 +17,7 @@ type reportFlags struct {
 	diffFrom   string
 	configPath string
 	archiveURL string
+	licenses   string
 }
 
 func newInventoryReportCmd() *cobra.Command {
@@ -27,10 +28,18 @@ func newInventoryReportCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg := config.LoadInventoryOrEmpty(f.configPath, slog.Default())
 			opts := inventory.ReportOptions{
-				DiffFrom:   f.diffFrom,
-				Keep:       cfg.Keep,
-				Announced:  cfg.ArchiveAnnounced,
-				ArchiveURL: strings.TrimRight(f.archiveURL, "/"),
+				DiffFrom:         f.diffFrom,
+				Keep:             cfg.Keep,
+				Announced:        cfg.ArchiveAnnounced,
+				LicensesApproved: cfg.LicensesApproved,
+				ArchiveURL:       strings.TrimRight(f.archiveURL, "/"),
+			}
+			if f.licenses != "" {
+				classes, err := inventory.LoadLicenseClassifications(f.licenses)
+				if err != nil {
+					return fmt.Errorf("license classifications: %w", err)
+				}
+				opts.Licenses = classes
 			}
 			if err := inventory.GenerateReport(f.input, f.output, opts); err != nil {
 				return err
@@ -45,7 +54,9 @@ func newInventoryReportCmd() *cobra.Command {
 	cmd.Flags().StringVar(&f.diffFrom, "diff-from", "",
 		"optional: previous snapshot (file or directory) to diff against — adds what changed since then")
 	cmd.Flags().StringVar(&f.configPath, "config", "config/inventory.yml",
-		"path to inventory YAML config (keep list, announced archivals); missing file is logged and ignored")
+		"path to inventory YAML config (keep list, announced archivals, approved licenses); missing file is logged and ignored")
+	cmd.Flags().StringVar(&f.licenses, "license-classifications", "",
+		"optional: ORT license classifications file (license-classifications.yml of oss-compliance) — checks each own public repo's license against it")
 	cmd.Flags().StringVar(&f.archiveURL, "archive-url", "",
 		"optional: web address of the published reports and snapshots, e.g. https://github.com/SchwarzDigits/oss-inventory/blob/main — adds links to the previous report and the data")
 	return cmd

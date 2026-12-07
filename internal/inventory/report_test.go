@@ -377,6 +377,51 @@ func TestGenerateReport_ArchiveAnnounced(t *testing.T) {
 	mustContain(t, got, "| [Org/undecided](u/undecided) | Jan 2024 | 50 | Popular: ask the owner |")
 }
 
+func TestGenerateReport_Licenses(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 1, 2, 0, 0, 0, time.UTC)
+	repo := func(name, spdx string) Repository {
+		return Repository{Org: "Org", Name: name, FullName: "Org/" + name, URL: "u/" + name, Visibility: "public",
+			HasLicense: true, LicenseSPDXID: spdx, PushedAt: now, CollectedAt: now}
+	}
+	in := t.TempDir()
+	inv := OrgInventory{Org: "Org", CollectedAt: now, SchemaVersion: 1, Repositories: []Repository{
+		repo("plain", "Apache-2.0"),
+		repo("approved", "EUPL-1.2"),
+		repo("copyleft", "GPL-3.0"),
+		repo("relicensed", "AGPL-3.0"),
+		repo("custom", "NOASSERTION"),
+		repo("bad", "SSPL-1.0"),
+		func() Repository { r := repo("upstream", "AGPL-3.0"); r.IsFork = true; return r }(),
+	}}
+	body, _ := json.Marshal(inv)
+	if err := os.WriteFile(filepath.Join(in, "Org.json"), body, 0o644); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	out := filepath.Join(t.TempDir(), "summary.md")
+	opts := ReportOptions{
+		Licenses: LicenseClassifications{"Apache-2.0": "permissive", "GPL-3.0-only": "copyleft",
+			"AGPL-3.0-only": "copyleft", "SSPL-1.0": "forbidden"},
+		LicensesApproved: map[string]string{"Org/approved": "EUPL-1.2", "Org/relicensed": "GPL-3.0"},
+	}
+	if err := GenerateReport(in, out, opts); err != nil {
+		t.Fatalf("GenerateReport: %v", err)
+	}
+	b, _ := os.ReadFile(out)
+	got := string(b)
+
+	todo := sliceBetween(got, "## To do", "## Status")
+	mustContain(t, todo, "1. ⛔ **1 repo with a forbidden license**\\\n   [bad](u/bad) (SSPL-1.0)\\\n")
+	mustContain(t, todo, "2. ⚖️ **2 repos with a license that needs approval**\\\n   [copyleft](u/copyleft) (GPL-3.0), [relicensed](u/relicensed) (AGPL-3.0, approved was GPL-3.0)\\\n")
+	mustContain(t, todo, "3. ❓ **1 repo whose license GitHub does not recognize**\\\n   [custom](u/custom)\\\n")
+	licenseTodos := todo[:strings.Index(todo, "4. ")]
+	if strings.Contains(licenseTodos, "upstream") || strings.Contains(licenseTodos, "[approved]") || strings.Contains(licenseTodos, "[plain]") {
+		t.Errorf("forks, approved and permissive licenses are no to-do:\n%s", licenseTodos)
+	}
+	mustContain(t, got, "| Allowed LICENSE | 🟡 2 / 6 | 2 / 6 |")
+}
+
 func TestGenerateReport_EmptyInput(t *testing.T) {
 	t.Parallel()
 
