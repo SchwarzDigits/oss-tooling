@@ -856,6 +856,12 @@ func statsLines(repos []Repository, names namer) (string, string) {
 // first. The full diff goes into a folded section below them.
 func changeBullets(d Diff, names namer) []string {
 	var out []string
+	for _, e := range d.NewOrgs {
+		out = append(out, fmt.Sprintf("🏢 **Now tracked:** %s (%s, not counted as new below)", e.FullName, e.Note))
+	}
+	for _, e := range d.DroppedOrgs {
+		out = append(out, fmt.Sprintf("🏢 **No longer tracked:** %s (%s)", e.FullName, e.Note))
+	}
 	if np := d.NewlyPublic(); len(np) > 0 {
 		out = append(out, fmt.Sprintf("🆕 **%s:** %s", plural(len(np), "new public repo", "new public repos"), names.list(np)))
 	} else {
@@ -893,19 +899,24 @@ func changeBullets(d Diff, names namer) []string {
 	add("✅", "Checks green again", append(suffixed(d.SecretsVulnFlippedToSuccess, "secrets/vuln"), suffixed(d.LicenseFlippedToSuccess, "license")...))
 	add("⚖️", "License added or changed", append(withNotes(d.LicenseAdded), withNotes(d.LicenseChanged)...))
 
-	var private, others []string
+	var private, others, forks []string
 	for _, e := range d.VisibilityChanged {
 		if !strings.HasSuffix(e.Note, "-> public") {
 			private = append(private, e.FullName)
 		}
 	}
 	for _, e := range d.Added {
-		if e.Note != "public" && !strings.HasSuffix(e.Note, "archived") {
+		switch {
+		case strings.HasSuffix(e.Note, "archived"):
+		case strings.Contains(e.Note, "fork"):
+			forks = append(forks, e.FullName)
+		case e.Note != "public":
 			others = append(others, e.FullName)
 		}
 	}
 	add("🔒", "Made private", private)
 	add("➕", "New private repos", others)
+	add("🍴", "New forks", forks)
 	if len(d.Archived) > 3 {
 		out = append(out, fmt.Sprintf("🗄️ Archived: %d repos", len(d.Archived)))
 	} else {
