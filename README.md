@@ -5,7 +5,7 @@ Tooling for the Schwarz Digits open-source compliance program.
 This repository contains the command-line tools and GitHub Actions workflows
 that we use to maintain transparency, license compliance, and security
 hygiene across our open-source organizations on GitHub
-(`SchwarzDigits`, `SchwarzIT`).
+(`SchwarzDigits`, `SchwarzIT`, `siegelkern`).
 
 ## Status
 
@@ -100,6 +100,7 @@ excluded and which stale repos are kept on purpose:
 orgs:
   - SchwarzDigits
   - SchwarzIT
+  - siegelkern
 excludes:
   - "*/.github"                      # any-org pattern
   - SchwarzDigits/oss-compliance     # exact org/name pattern

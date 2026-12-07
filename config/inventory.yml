@@ -10,6 +10,7 @@
 orgs:
   - SchwarzDigits
   - SchwarzIT
+  - siegelkern
 
 # Repos excluded from inventory and reporting.
 #
@@ -53,3 +54,5 @@ licenses_approved:
   SchwarzDigits/kupferdraht: GPL-3.0 # approved 2026-12-07
   SchwarzDigits/natrium: EUPL-1.2 # approved 2026-12-07
   SchwarzDigits/natrium-demo: GPL-3.0 # approved 2026-12-07
+  SchwarzIT/geofeeds: NOASSERTION # DL-DE-Zero-2.0, approved 2026-12-07
+  SchwarzIT/kokain: NOASSERTION # MIT with a note on the Android robot, approved 2026-12-07
