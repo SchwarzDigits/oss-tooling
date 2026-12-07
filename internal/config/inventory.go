@@ -28,6 +28,9 @@ type Inventory struct {
 	// announced for. Until then the report shows it as announced; after
 	// that it asks for the archival.
 	ArchiveAnnounced map[string]time.Time
+	// LicensesApproved maps "<org>/<repo>" to the license ID approved for
+	// it, as GitHub reports it, e.g. "GPL-3.0" or "NOASSERTION".
+	LicensesApproved map[string]string
 }
 
 type inventoryFile struct {
@@ -35,6 +38,7 @@ type inventoryFile struct {
 	Excludes         []string          `yaml:"excludes"`
 	Keep             map[string]string `yaml:"keep"`
 	ArchiveAnnounced map[string]string `yaml:"archive_announced"`
+	LicensesApproved map[string]string `yaml:"licenses_approved"`
 }
 
 // LoadInventory reads and parses an inventory YAML file. A missing file
@@ -65,11 +69,17 @@ func LoadInventory(path string) (*Inventory, error) {
 		}
 		announced[repo] = d
 	}
+	for repo, id := range raw.LicensesApproved {
+		if strings.Count(repo, "/") != 1 || strings.TrimSpace(id) == "" {
+			return nil, fmt.Errorf("parse %q: licenses_approved entry %q needs the form <org>/<repo>: <license ID>", path, repo)
+		}
+	}
 	return &Inventory{
 		Orgs:             raw.Orgs,
 		Excludes:         NewExcludes(raw.Excludes),
 		Keep:             raw.Keep,
 		ArchiveAnnounced: announced,
+		LicensesApproved: raw.LicensesApproved,
 	}, nil
 }
 

@@ -107,6 +107,8 @@ keep:
   SchwarzIT/geofeeds: Data in the RIPE database, updated 1–4 times a year.
 archive_announced:
   SchwarzIT/go-template: 2027-01-15
+licenses_approved:
+  SchwarzDigits/natrium: EUPL-1.2
 ```
 
 `orgs` are the default list scanned by `osstool inventory run`; the
@@ -119,6 +121,16 @@ a name across any org. Comparisons are case-sensitive.
 Point at a different config with `--config <path>`. The CLI works
 without the file present — a missing config is logged and treated as
 "no defaults", in which case `--orgs` becomes mandatory.
+
+`licenses_approved` maps `<org>/<repo>` to the license ID approved for
+it, as GitHub reports it (`GPL-3.0`, or `NOASSERTION` for a text GitHub
+does not recognize). With `--license-classifications`, the report judges
+each own public repo's license by the classifications the compliance
+workflow uses for dependencies (`license-classifications.yml` of
+oss-compliance; the nightly workflow downloads the `v1` version):
+permissive and public-domain licenses are fine, forbidden ones never,
+anything else needs an approval for that exact license. A change of
+license therefore asks again.
 
 `archive_announced` maps `<org>/<repo>` to the date its archival was
 announced to the owners for. Until then the report shows the repo as
@@ -146,7 +158,8 @@ details away (`<details>`), in this order:
 2. **To do:** what someone has to decide or change, most urgent first,
    each with the repos concerned and the next step: compliance checks
    that need attention, repos that became public, public repos without
-   a LICENSE, repos without a protected default branch or a security
+   a LICENSE, licenses that are forbidden, need approval or are not
+   recognized, repos without a protected default branch or a security
    policy (per organization), and stale repos by kind of decision.
    Empty means nothing to do.
 3. **Status:** one row per measure, one column per organization, with

@@ -38,6 +38,14 @@ type ReportOptions struct {
 	// Announced maps "<org>/<repo>" to the date its archival was announced
 	// for. Until then it is no to-do; after that, archiving it is.
 	Announced map[string]time.Time
+	// Licenses classifies licenses, as for the dependencies. When set, the
+	// report checks each own public repo's license against it: permissive
+	// and public-domain licenses are fine, anything else needs an entry in
+	// LicensesApproved.
+	Licenses LicenseClassifications
+	// LicensesApproved maps "<org>/<repo>" to the license ID approved for
+	// it, as GitHub reports it.
+	LicensesApproved map[string]string
 	// ArchiveURL is the web address of the repository the reports and
 	// snapshots are published to, e.g.
 	// "https://github.com/SchwarzDigits/oss-inventory/blob/main". When set,
@@ -238,7 +246,7 @@ func buildReport(repos []Repository, orgs []string, diff *Diff, opts ReportOptio
 		}
 	}
 
-	data.StatusRows = statusRows(repos, scoped, orgs, now)
+	data.StatusRows = statusRows(repos, scoped, orgs, opts, now)
 	data.Todos = todos(repos, scoped, orgs, diff, opts, names, now, staleCutoff)
 	checks := complianceRows(repos, names, now)
 	data.Checks = checks
@@ -284,13 +292,21 @@ func buildReport(repos []Repository, orgs []string, diff *Diff, opts ReportOptio
 
 // statusRows renders the status table: one row per measure, one column per
 // organization, over the active own public repositories.
-func statusRows(repos, scoped []Repository, orgs []string, now time.Time) []statusRow {
+func statusRows(repos, scoped []Repository, orgs []string, opts ReportOptions, now time.Time) []statusRow {
+	license := struct {
+		name string
+		ok   func(Repository) bool
+	}{"LICENSE", func(r Repository) bool { return r.HasLicense }}
+	if opts.Licenses != nil {
+		license.name = "Allowed LICENSE"
+		license.ok = func(r Repository) bool { return licenseVerdict(r, opts.Licenses, opts.LicensesApproved) == licenseOK }
+	}
 	measures := []struct {
 		name string
 		ok   func(Repository) bool
 	}{
 		{"Compliance workflow", func(r Repository) bool { return r.UsesComplianceWorkflow }},
-		{"LICENSE", func(r Repository) bool { return r.HasLicense }},
+		license,
 		{"Security policy", func(r Repository) bool { return r.HasSecurity }},
 		{"Protected default branch", func(r Repository) bool { return r.DefaultBranchProtected }},
 	}
@@ -408,6 +424,52 @@ func todos(repos, scoped []Repository, orgs []string, diff *Diff, opts ReportOpt
 			Detail: names.links(unlicensed),
 			Action: "Add a LICENSE, or archive the repo.",
 		})
+	}
+
+	// Own public repositories whose license is not allowed as is.
+	if opts.Licenses != nil {
+		var forbidden, unapproved, unrecognized []string
+		for _, r := range sortedByName(repos) {
+			if !ownPublic(r) || r.IsArchived {
+				continue
+			}
+			entry := fmt.Sprintf("%s (%s)", names.link(r), r.LicenseSPDXID)
+			if was := opts.LicensesApproved[r.FullName]; was != "" && was != r.LicenseSPDXID {
+				entry = fmt.Sprintf("%s (%s, approved was %s)", names.link(r), r.LicenseSPDXID, was)
+			}
+			switch licenseVerdict(r, opts.Licenses, opts.LicensesApproved) {
+			case licenseForbidden:
+				forbidden = append(forbidden, entry)
+			case licenseNeedApproval:
+				unapproved = append(unapproved, entry)
+			case licenseUnrecognized:
+				unrecognized = append(unrecognized, names.link(r))
+			}
+		}
+		if len(forbidden) > 0 {
+			out = append(out, todo{
+				Icon:   "⛔",
+				Title:  plural(len(forbidden), "repo with a forbidden license", "repos with a forbidden license"),
+				Detail: strings.Join(forbidden, ", "),
+				Action: "Change the license.",
+			})
+		}
+		if len(unapproved) > 0 {
+			out = append(out, todo{
+				Icon:   "⚖️",
+				Title:  plural(len(unapproved), "repo with a license that needs approval", "repos with a license that needs approval"),
+				Detail: strings.Join(unapproved, ", "),
+				Action: "Only permissive and public-domain licenses need no approval. Record the approval in `licenses_approved` in `config/inventory.yml`, or change the license.",
+			})
+		}
+		if len(unrecognized) > 0 {
+			out = append(out, todo{
+				Icon:   "❓",
+				Title:  plural(len(unrecognized), "repo whose license GitHub does not recognize", "repos whose license GitHub does not recognize"),
+				Detail: strings.Join(unrecognized, ", "),
+				Action: "Check the LICENSE file: GitHub recognizes unmodified license texts only. Fix it, or approve it as `NOASSERTION` in `licenses_approved`.",
+			})
+		}
 	}
 
 	// Branch protection and security policy, per organization.

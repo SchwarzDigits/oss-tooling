@@ -80,7 +80,12 @@ jobs:
           else
             echo "No earlier snapshot, the report has no diff."
           fi
+          # The license classifications the compliance workflow uses for
+          # dependencies also judge the repos' own licenses.
+          curl -fsSL -o license-classifications.yml \
+            https://raw.githubusercontent.com/SchwarzDigits/oss-compliance/v1/license-classifications.yml
           ./bin/osstool inventory report --input ./output/latest --output ./output/summary.md \
+            --license-classifications license-classifications.yml \
             --archive-url https://github.com/SchwarzDigits/oss-inventory/blob/main "${args[@]}"
           # Not in the step summary: this repository is public, and so is the
           # run's page, but the report names private repositories.

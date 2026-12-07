@@ -96,6 +96,28 @@ func TestLoadInventory_ArchiveAnnounced(t *testing.T) {
 	}
 }
 
+func TestLoadInventory_LicensesApproved(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "inventory.yml")
+	if err := os.WriteFile(path, []byte("licenses_approved:\n  SchwarzDigits/natrium: EUPL-1.2 # approved\n"), 0o644); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	cfg, err := LoadInventory(path)
+	if err != nil {
+		t.Fatalf("LoadInventory: %v", err)
+	}
+	if got := cfg.LicensesApproved["SchwarzDigits/natrium"]; got != "EUPL-1.2" {
+		t.Errorf("LicensesApproved[SchwarzDigits/natrium] = %q", got)
+	}
+	if err := os.WriteFile(path, []byte("licenses_approved:\n  natrium: EUPL-1.2\n"), 0o644); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if _, err := LoadInventory(path); err == nil {
+		t.Errorf("expected an error for an entry without organization")
+	}
+}
+
 func TestLoadInventoryOrEmpty_MissingFile(t *testing.T) {
 	t.Parallel()
 
