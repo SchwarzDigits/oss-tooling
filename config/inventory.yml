@@ -32,3 +32,13 @@ excludes:
 # archive candidates. Form: "<org>/<repo>": <reason>
 keep:
   SchwarzIT/geofeeds: Geofeed data registered in the RIPE database, updated 1–4 times a year.
+
+# Stale repos whose archival was announced to the owners, with the date.
+#
+# Until then the report shows them as announced instead of asking for a
+# decision; after that it asks to archive them. Remove a repo once it is
+# archived, or move it to keep if the owner objected.
+archive_announced:
+  SchwarzIT/go-template: 2027-01-15
+  SchwarzIT/java-code-review: 2027-01-15
+  SchwarzIT/kotlin-rfc9457-problem-details: 2027-01-15

@@ -340,6 +340,43 @@ func TestGenerateReport_KeepAndArchived(t *testing.T) {
 	mustContain(t, got, "_No repository uses the central compliance workflow._")
 }
 
+func TestGenerateReport_ArchiveAnnounced(t *testing.T) {
+	t.Parallel()
+
+	collected := time.Date(2027, 1, 20, 2, 0, 0, 0, time.UTC)
+	stale := collected.AddDate(-3, 0, 0)
+	in := t.TempDir()
+	inv := OrgInventory{Org: "Org", CollectedAt: collected, SchemaVersion: 1, Repositories: []Repository{
+		{Org: "Org", Name: "due", FullName: "Org/due", URL: "u/due", Visibility: "public", HasLicense: true, Stars: 50, PushedAt: stale, CollectedAt: collected},
+		{Org: "Org", Name: "later", FullName: "Org/later", URL: "u/later", Visibility: "public", HasLicense: true, Stars: 50, PushedAt: stale, CollectedAt: collected},
+		{Org: "Org", Name: "undecided", FullName: "Org/undecided", URL: "u/undecided", Visibility: "public", HasLicense: true, Stars: 50, PushedAt: stale, CollectedAt: collected},
+	}}
+	body, _ := json.Marshal(inv)
+	if err := os.WriteFile(filepath.Join(in, "Org.json"), body, 0o644); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	out := filepath.Join(t.TempDir(), "summary.md")
+	opts := ReportOptions{Announced: map[string]time.Time{
+		"Org/due":   time.Date(2027, 1, 15, 0, 0, 0, 0, time.UTC),
+		"Org/later": time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC),
+	}}
+	if err := GenerateReport(in, out, opts); err != nil {
+		t.Fatalf("GenerateReport: %v", err)
+	}
+	b, _ := os.ReadFile(out)
+	got := string(b)
+
+	todo := sliceBetween(got, "## To do", "## Status")
+	mustContain(t, todo, "1. 🗄️ **Archive now: 1 repo past its announced date**\\\n   [due](u/due)\\\n")
+	mustContain(t, todo, "2. 🗄️ **Archive or keep: 1 stale repo**\\\n   [undecided](u/undecided)\\\n")
+	if strings.Contains(todo, "later") {
+		t.Errorf("an archival announced for later is no to-do:\n%s", todo)
+	}
+	mustContain(t, got, "| [Org/due](u/due) | Jan 2024 | 50 | ⏰ Announced date passed: archive now |")
+	mustContain(t, got, "| [Org/later](u/later) | Jan 2024 | 50 | Announced: archive on 1 Mar 2027 |")
+	mustContain(t, got, "| [Org/undecided](u/undecided) | Jan 2024 | 50 | Popular: ask the owner |")
+}
+
 func TestGenerateReport_EmptyInput(t *testing.T) {
 	t.Parallel()
 

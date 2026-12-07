@@ -35,6 +35,9 @@ type ReportOptions struct {
 	// unarchived. Those repositories leave the archive candidates and are
 	// listed with their reason instead.
 	Keep map[string]string
+	// Announced maps "<org>/<repo>" to the date its archival was announced
+	// for. Until then it is no to-do; after that, archiving it is.
+	Announced map[string]time.Time
 	// ArchiveURL is the web address of the repository the reports and
 	// snapshots are published to, e.g.
 	// "https://github.com/SchwarzDigits/oss-inventory/blob/main". When set,
@@ -236,12 +239,12 @@ func buildReport(repos []Repository, orgs []string, diff *Diff, opts ReportOptio
 	}
 
 	data.StatusRows = statusRows(repos, scoped, orgs, now)
-	data.Todos = todos(repos, scoped, orgs, diff, opts.Keep, names, now, staleCutoff)
+	data.Todos = todos(repos, scoped, orgs, diff, opts, names, now, staleCutoff)
 	checks := complianceRows(repos, names, now)
 	data.Checks = checks
 	data.ChecksSummary, data.ChecksOpen = checksSummary(repos, checks, now)
 	data.Onboard, data.OnboardMore, data.OnboardNote = onboardRows(repos, scoped)
-	data.ArchiveCandidates, data.Kept = archiveRows(repos, opts.Keep, now, staleCutoff)
+	data.ArchiveCandidates, data.Kept = archiveRows(repos, opts, now, staleCutoff)
 	data.Inventory, data.InventoryTotal = inventoryRows(repos, orgs, staleCutoff)
 	data.LanguagesLine, data.StarsLine = statsLines(repos, names)
 
@@ -347,7 +350,7 @@ func ratioCell(n, total int) string {
 // todos derives the "To do" list, most urgent first. Each entry is
 // something a person has to decide or change; an empty list means there
 // is nothing to do.
-func todos(repos, scoped []Repository, orgs []string, diff *Diff, keep map[string]string, names namer, now, staleCutoff time.Time) []todo {
+func todos(repos, scoped []Repository, orgs []string, diff *Diff, opts ReportOptions, names namer, now, staleCutoff time.Time) []todo {
 	var out []todo
 
 	// Compliance checks that failed, never ran or stopped running.
@@ -447,6 +450,22 @@ func todos(repos, scoped []Repository, orgs []string, diff *Diff, keep map[strin
 		out = append(out, t)
 	}
 
+	// Announced archivals whose deadline has passed.
+	var due []Repository
+	for _, r := range sortedByName(repos) {
+		if d, ok := opts.Announced[r.FullName]; ok && !r.IsArchived && !now.Before(d) {
+			due = append(due, r)
+		}
+	}
+	if len(due) > 0 {
+		out = append(out, todo{
+			Icon:   "🗄️",
+			Title:  "Archive now: " + plural(len(due), "repo past its announced date", "repos past their announced date"),
+			Detail: names.links(due),
+			Action: "Archive them and remove them from `archive_announced` in `config/inventory.yml`. If an owner objected, move them to `keep`.",
+		})
+	}
+
 	// Stale repositories nobody has decided about yet, by kind of decision.
 	groups := []struct {
 		hint, title, action string
@@ -462,7 +481,10 @@ func todos(repos, scoped []Repository, orgs []string, diff *Diff, keep map[strin
 			if repoStatus(r, staleCutoff) != "stale" || archiveHint(r, now) != g.hint {
 				continue
 			}
-			if _, kept := keep[r.FullName]; kept {
+			if _, kept := opts.Keep[r.FullName]; kept {
+				continue
+			}
+			if _, announced := opts.Announced[r.FullName]; announced {
 				continue
 			}
 			rs = append(rs, r)
@@ -637,7 +659,7 @@ func onboardRows(repos, scoped []Repository) (top, more []onboardRow, note strin
 	return top, more, note
 }
 
-func archiveRows(repos []Repository, keep map[string]string, now, staleCutoff time.Time) ([]archiveRow, []keptRow) {
+func archiveRows(repos []Repository, opts ReportOptions, now, staleCutoff time.Time) ([]archiveRow, []keptRow) {
 	var rows []archiveRow
 	var kept []keptRow
 	for _, r := range repos {
@@ -645,18 +667,25 @@ func archiveRows(repos []Repository, keep map[string]string, now, staleCutoff ti
 			continue
 		}
 		link := fmt.Sprintf("[%s](%s)", r.FullName, r.URL)
-		if reason, ok := keep[r.FullName]; ok {
+		if reason, ok := opts.Keep[r.FullName]; ok {
 			kept = append(kept, keptRow{Repo: link, Reason: reason})
 			continue
 		}
 		if r.Visibility != "public" {
 			link += " 🔒"
 		}
+		suggestion := suggestions[archiveHint(r, now)]
+		if d, ok := opts.Announced[r.FullName]; ok {
+			suggestion = "Announced: archive on " + d.Format("2 Jan 2006")
+			if !now.Before(d) {
+				suggestion = "⏰ Announced date passed: archive now"
+			}
+		}
 		rows = append(rows, archiveRow{
 			Repo:       link,
 			LastPush:   r.PushedAt.Format("Jan 2006"),
 			Stars:      r.Stars,
-			Suggestion: suggestions[archiveHint(r, now)],
+			Suggestion: suggestion,
 			pushedAt:   r.PushedAt,
 		})
 	}

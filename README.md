@@ -105,6 +105,8 @@ excludes:
   - SchwarzDigits/oss-compliance     # exact org/name pattern
 keep:
   SchwarzIT/geofeeds: Data in the RIPE database, updated 1–4 times a year.
+archive_announced:
+  SchwarzIT/go-template: 2027-01-15
 ```
 
 `orgs` are the default list scanned by `osstool inventory run`; the
@@ -117,6 +119,11 @@ a name across any org. Comparisons are case-sensitive.
 Point at a different config with `--config <path>`. The CLI works
 without the file present — a missing config is logged and treated as
 "no defaults", in which case `--orgs` becomes mandatory.
+
+`archive_announced` maps `<org>/<repo>` to the date its archival was
+announced to the owners for. Until then the report shows the repo as
+announced instead of asking for a decision; from that date on it asks to
+archive it. A repo can't be both kept and announced.
 
 `keep` maps `<org>/<repo>` to the reason a stale repo stays unarchived.
 The report lists those repos with their reason under **Kept on purpose**
