@@ -73,6 +73,10 @@ The nightly workflow (`.github/workflows/inventory.yml`) copies the
 snapshot and the report to the private `oss-inventory` repository. There
 it keeps every snapshot and report of the last 30 days and, from before,
 the first of each month; the git history keeps the rest.
+`reports/latest.md` is always the newest report. The report is not
+written to the run's step summary: this repository and its runs are
+public, the report names private repositories. For the same reason,
+lookup warnings about private repositories are logged at debug level.
 
 The per-repo JSON schema includes a `compliance_checks` object (with
 `secrets_vuln` and `license` sub-objects, each carrying `status`,
@@ -126,23 +130,36 @@ will surface the one-time disappearance as a "Repositories removed" entry.
 
 ### Report sections
 
-Every repo is classified into one of three lifecycle statuses —
-**active** (pushed in the last 12 months), **stale** (older), or
-**archived** — and that vocabulary is reused across the per-org table,
-the **Compliance: Migration Priority** section, and the Archive
-Candidates section. The report's **Status definitions** footer at the
-end of the report spells out the rules in one place; section
-methodology hints reference the footer rather than restating them.
+The report answers "is there anything to do?" at a glance and folds the
+details away (`<details>`), in this order:
 
-The status header covers **own public repos**: public and not a fork.
-Private repos publish nothing, and forks carry code whose findings we
-cannot fix; both still appear in the tables. Header percentages use the
-active own public repos as the denominator — stale and archived repos
-can't realistically be onboarded, so including them would understate
-adoption progress. The license-compliance bullet also surfaces the ratio
-including stale repos, since legal obligation isn't excused by stale
-status. The header also shows the share with a security policy and with
-a protected default branch.
+1. **Title and summary line:** the snapshot's date, the number of
+   to-dos, new public repos and the state of the compliance checks;
+   with `--archive-url`, links to the previous report and the data.
+2. **To do:** what someone has to decide or change, most urgent first,
+   each with the repos concerned and the next step: compliance checks
+   that need attention, repos that became public, public repos without
+   a LICENSE, repos without a protected default branch or a security
+   policy (per organization), and stale repos by kind of decision.
+   Empty means nothing to do.
+3. **Status:** one row per measure, one column per organization, with
+   ✅ (all), 🟡 (some) or 🔴 (under a quarter).
+4. **Since <date>** (with `--diff-from`): the changes in a few lines,
+   the full diff folded.
+5. **Compliance checks:** one sentence; the table per repo is folded
+   when all are green.
+6. **Next to onboard:** the five most-starred repos without the
+   workflow, the rest folded.
+7. **Archive candidates** and the repos kept on purpose.
+8. Folded: the inventory of all repos, languages and stars, and how to
+   read the report.
+
+The status table and most to-dos cover **own public repos**: public and
+not a fork, and active, i.e. pushed in the last 12 months. Private repos
+publish nothing, and forks carry code whose findings we cannot fix; both
+still appear in the inventory and the archive candidates. Compliance
+checks count every repo with the workflow. Ages and the stale cutoff are
+measured from the time the snapshot was collected.
 
 Archived repos are collected, so that the per-org table counts them and
 the diff can tell an archived repo from a deleted one, but they are not
@@ -160,10 +177,10 @@ for the branch, organization rulesets included. `branch_protection_source`
 is `ruleset` or `branch_rule`. Private repos on GitHub Free have no
 rulesets; that counts as "no rulesets", not as an error.
 
-With `--diff-from`, the report starts with the changes since that
-snapshot. **Became public** lists repos added as public or made public:
-nobody has reviewed what they publish yet. The nightly workflow compares
-with the newest snapshot of an earlier day.
+With `--diff-from`, the report says what changed since that snapshot.
+Repos added as public or made public become a to-do: nobody has reviewed
+what they publish yet. The nightly workflow compares with the newest
+snapshot of an earlier day.
 
 The central Compliance workflow has three jobs:
 `secret-and-vuln-scan`, `decide-ort`, and `license-and-sbom`. Only
@@ -174,8 +191,9 @@ pushes, reading just the workflow's top-level `conclusion` would
 report green when no license analysis happened — masking real
 violations. The inventory therefore tracks each check's most recent
 *meaningful* run independently (skipping `conclusion: skipped`)
-and surfaces them in separate columns of the **Compliance status**
-table.
+and surfaces them in separate columns of the **Compliance checks**
+table. A license check older than 10 days counts as a problem: the
+weekly schedule has stopped.
 
 A check shows `– never` when no meaningful run has occurred within
 the lookback window — distinct from `❌ failure`. The lookback uses
@@ -188,18 +206,17 @@ schedule fires. If a long-running repo shows `– never` for license,
 it means the cron itself is broken or `decide-ort` is failing on
 the scheduled trigger — investigate the workflow configuration.
 
-Note on terminology: the **License compliance** bullet in the
-status header tracks presence of a `LICENSE` file in each repo
-(static metadata). The **Latest license checks** bullet and the
-**License (ORT)** column in the compliance table track ORT runtime
+Note on terminology: the **LICENSE** row of the status table tracks
+presence of a `LICENSE` file in each repo (static metadata). The
+**Licenses (ORT)** column of the compliance checks tracks ORT runtime
 analysis of dependency licenses (per-run signal). They share the
 word "license" but answer different questions; both are surfaced
 because both are required for compliance.
 
-The "Likely owner" column attributes a repo first to a CODEOWNERS file
-(suffix **(CO)**) and otherwise to the dominant non-bot author in the
-last 100 commits on the default branch, with a fallback to commits
-101-200 if the first 100 are bot-only (suffix **(committer)**). The
+The "Owner" column attributes a repo first to a CODEOWNERS file and
+otherwise to the dominant non-bot author in the last 100 commits on the
+default branch, with a fallback to commits 101-200 if the first 100 are
+bot-only (marked **(committer)**). The
 underlying `LikelyOwnerSource` field on the JSON snapshot is one of
 `codeowners`, `top_committer_recent`, or empty (renaming the older
 `top_committer_90d` value — readers handling old snapshots can treat

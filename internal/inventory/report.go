@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -18,142 +17,128 @@ import (
 //go:embed report.tmpl
 var reportTemplate string
 
-// reportData is the rendered model passed to the template.
-type reportData struct {
-	GeneratedAt time.Time
-	InputDir    string
+// licenseCheckMaxAge is how old the latest license check may be before it
+// counts as a problem: the weekly schedule has stopped. The compliance
+// alert in the inventory workflow uses the same limit.
+const licenseCheckMaxAge = 10 * 24 * time.Hour
 
-	HasDiff      bool
-	DiffMarkdown string
-
-	StatusComplianceAdoption   string
-	StatusComplianceByOrg      string
-	StatusComplianceDelta      string
-	StatusLicense              string
-	StatusLicenseDelta         string
-	StatusSecretsVulnSummary   string
-	StatusLicenseChecksSummary string
-	StatusActiveCount          int
-	StatusActiveDelta          string
-	HasActiveCountDelta        bool
-	StatusNewSincePrev         int
-	StatusNewlyPublicSincePrev int
-	StatusArchivedSincePrev    int
-	StatusSecurityPolicy       string
-	StatusBranchProtection     string
-
-	Orgs   []orgRow
-	Totals totalRow
-
-	Compliance      []complianceRow
-	ComplianceCount int
-
-	MissingLicensePublic []missingLicenseRow
-	MigrationPriority    []migrationPriorityRow
-	ArchiveCandidates    []archiveRow
-	Kept                 []keptRow
-
-	Languages []langRow
-	TopStars  []topStarRow
-}
-
-type orgRow struct {
-	Name           string
-	Active         int
-	Stale          int
-	Archived       int
-	Total          int
-	OwnPublic      int
-	WithLicense    int
-	UsesCompliance int
-}
-
-type totalRow struct {
-	Active         int
-	Stale          int
-	Archived       int
-	Total          int
-	OwnPublic      int
-	WithLicense    int
-	UsesCompliance int
-}
-
-type complianceRow struct {
-	FullName        string
-	URL             string // repo URL — currently unused in the rendered table but kept for future drill-downs
-	SecretsVulnCell string // pre-rendered markdown cell, e.g. "[✅ 2 hours ago](url)" or "– never"
-	LicenseCell     string
-
-	// Sort keys (not rendered).
-	hasFailure         bool
-	hasInProgress      bool
-	licenseCompletedAt time.Time // zero for no_run / in_progress; used as an "oldest license first" tie-break
-}
-
-type missingLicenseRow struct {
-	Org        string
-	Name       string
-	URL        string
-	PushedAt   time.Time
-	OwnerLabel string
-}
-
-type migrationPriorityRow struct {
-	Org        string
-	Name       string
-	URL        string
-	Stars      int
-	PushedAt   time.Time
-	Status     string // "active" | "stale" — archived repos are filtered out of this section
-	OwnerLabel string
-}
-
-type archiveRow struct {
-	Org      string
-	Name     string
-	URL      string
-	Stars    int
-	Forks    int
-	PushedAt time.Time
-	Hint     string
-}
-
-type keptRow struct {
-	Org      string
-	Name     string
-	URL      string
-	PushedAt time.Time
-	Reason   string
-}
-
-type langRow struct {
-	Name  string
-	Count int
-}
-
-type topStarRow struct {
-	Org   string
-	Name  string
-	Stars int
-	Forks int
-}
+// listLimit is how many repositories a to-do or change line names before
+// it says "and N more".
+const listLimit = 8
 
 // ReportOptions holds the optional inputs of GenerateReport.
 type ReportOptions struct {
-	// DiffFrom is a previous snapshot (file or directory). When set, a
-	// "Changes since previous snapshot" section is rendered near the top.
+	// DiffFrom is a previous snapshot (file or directory). When set, the
+	// report says what changed since then.
 	DiffFrom string
 	// Keep maps "<org>/<repo>" to the reason a stale repository stays
 	// unarchived. Those repositories leave the archive candidates and are
 	// listed with their reason instead.
 	Keep map[string]string
+	// ArchiveURL is the web address of the repository the reports and
+	// snapshots are published to, e.g.
+	// "https://github.com/SchwarzDigits/oss-inventory/blob/main". When set,
+	// the report links the previous report and its own data.
+	ArchiveURL string
+}
+
+// reportData is the model the template renders. Most cells are pre-rendered
+// Markdown, so that the template only has to lay them out.
+type reportData struct {
+	Title   string
+	Summary string
+	Links   string
+
+	Todos []todo
+
+	StatusOrgs []string
+	StatusRows []statusRow
+
+	HasDiff       bool
+	DiffSince     string
+	ChangeBullets []string
+	DiffMarkdown  string
+
+	ChecksSummary string
+	ChecksOpen    bool
+	Checks        []complianceRow
+
+	Onboard     []onboardRow
+	OnboardMore []onboardRow
+	OnboardNote string
+
+	ArchiveCandidates []archiveRow
+	Kept              []keptRow
+
+	Inventory      []inventoryRow
+	InventoryTotal inventoryRow
+	LanguagesLine  string
+	StarsLine      string
+
+	GeneratedAt string
+}
+
+// todo is one entry of the "To do" list: something a person has to decide
+// or change.
+type todo struct {
+	Icon   string
+	Title  string
+	Detail string // Markdown, usually a list of repository links; optional
+	Action string // Markdown, the next step
+}
+
+type statusRow struct {
+	Name  string
+	Cells []string // one per organization, in StatusOrgs order
+	Total string
+}
+
+type complianceRow struct {
+	Repo            string // Markdown link
+	SecretsVulnCell string
+	LicenseCell     string
+
+	// Sort keys (not rendered).
+	fullName           string
+	needsAttention     bool
+	licenseCompletedAt time.Time
+}
+
+type onboardRow struct {
+	Repo  string // Markdown link
+	Stars int
+	Owner string
+}
+
+type archiveRow struct {
+	Repo       string // Markdown link, with a lock for private repositories
+	LastPush   string
+	Stars      int
+	Suggestion string
+
+	pushedAt time.Time
+}
+
+type keptRow struct {
+	Repo   string // Markdown link
+	Reason string
+}
+
+type inventoryRow struct {
+	Name      string
+	Active    int
+	Stale     int
+	Archived  int
+	Total     int
+	OwnPublic int
+	Private   int
+	Forks     int
 }
 
 // GenerateReport reads OrgInventory JSON files from inputDir and writes a
 // Markdown summary to outputPath (atomic tmp+rename). Files that fail to
 // parse are skipped with a warning log.
 func GenerateReport(inputDir, outputPath string, opts ReportOptions) error {
-	diffFromPath := opts.DiffFrom
 	logger := slog.Default()
 
 	matches, err := filepath.Glob(filepath.Join(inputDir, "*.json"))
@@ -162,10 +147,9 @@ func GenerateReport(inputDir, outputPath string, opts ReportOptions) error {
 	}
 	sort.Strings(matches)
 
-	var allRepos []Repository
-	orgIndex := make(map[string]int)
-	var orgs []orgRow
-
+	var repos []Repository
+	var orgs []string
+	seen := map[string]bool{}
 	for _, path := range matches {
 		body, err := os.ReadFile(path)
 		if err != nil {
@@ -177,306 +161,34 @@ func GenerateReport(inputDir, outputPath string, opts ReportOptions) error {
 			logger.Warn("skipping invalid JSON", "path", path, "err", err)
 			continue
 		}
-		if _, seen := orgIndex[inv.Org]; seen {
-			logger.Warn("duplicate org file, last one wins", "org", inv.Org, "path", path)
-		}
-		orgIndex[inv.Org] = len(orgs)
-		orgs = append(orgs, orgRow{Name: inv.Org})
-		allRepos = append(allRepos, inv.Repositories...)
-	}
-
-	now := time.Now().UTC()
-	data := reportData{
-		GeneratedAt: now,
-		InputDir:    inputDir,
-	}
-
-	var prevRepos []Repository
-	if diffFromPath != "" {
-		fromRepos, fromDate, err := LoadSnapshot(diffFromPath)
-		if err != nil {
-			logger.Warn("diff-from snapshot unreadable, omitting diff section", "path", diffFromPath, "err", err)
+		if seen[inv.Org] {
+			logger.Warn("duplicate org file", "org", inv.Org, "path", path)
 		} else {
-			prevRepos = fromRepos
-			toDate := snapshotDate(allRepos)
-			diff := ComputeDiff(fromRepos, allRepos, fromDate, toDate)
-			data.HasDiff = true
-			data.DiffMarkdown = strings.TrimRight(stripDiffHeader(RenderDiffMarkdown(diff)), "\n") + "\n"
-			data.StatusNewSincePrev = len(diff.Added)
-			data.StatusNewlyPublicSincePrev = len(diff.NewlyPublic())
-			data.StatusArchivedSincePrev = len(diff.Archived)
+			seen[inv.Org] = true
+			orgs = append(orgs, inv.Org)
+		}
+		repos = append(repos, inv.Repositories...)
+	}
+
+	var diff *Diff
+	if opts.DiffFrom != "" {
+		fromRepos, fromDate, err := LoadSnapshot(opts.DiffFrom)
+		if err != nil {
+			logger.Warn("diff-from snapshot unreadable, omitting changes", "path", opts.DiffFrom, "err", err)
+		} else {
+			d := ComputeDiff(fromRepos, repos, fromDate, snapshotDate(repos))
+			diff = &d
 		}
 	}
 
-	staleCutoff := now.Add(-365 * 24 * time.Hour)
+	data := buildReport(repos, orgs, diff, opts, time.Now().UTC())
 
-	// Roll up per-org and total counts in a single pass. Status
-	// (active/stale/archived) is computed via repoStatus and used for both
-	// the per-org table and the active-denominator percentages in the
-	// status header.
-	langCounts := map[string]int{}
-	// The status header covers own public repositories only, see
-	// ownPublic. "scoped" counts are over those that are active.
-	var scopedActive, scopedCompliance, scopedLicense, scopedSecurity, scopedProtected int
-	var ownPublicAll, ownPublicLicense int
-	scopedByOrg := map[string][2]int{} // org -> {with compliance workflow, active}
-	for _, r := range allRepos {
-		idx, ok := orgIndex[r.Org]
-		if !ok {
-			orgIndex[r.Org] = len(orgs)
-			orgs = append(orgs, orgRow{Name: r.Org})
-			idx = orgIndex[r.Org]
-		}
-		row := &orgs[idx]
-		row.Total++
-		data.Totals.Total++
-		status := repoStatus(r, staleCutoff)
-		switch status {
-		case "active":
-			row.Active++
-			data.Totals.Active++
-		case "stale":
-			row.Stale++
-			data.Totals.Stale++
-		case "archived":
-			row.Archived++
-			data.Totals.Archived++
-		}
-		if r.HasLicense {
-			row.WithLicense++
-			data.Totals.WithLicense++
-		}
-		if r.UsesComplianceWorkflow {
-			row.UsesCompliance++
-			data.Totals.UsesCompliance++
-		}
-		if ownPublic(r) && status != "archived" {
-			row.OwnPublic++
-			data.Totals.OwnPublic++
-			ownPublicAll++
-			if r.HasLicense {
-				ownPublicLicense++
-			}
-			if status == "active" {
-				scopedActive++
-				c := scopedByOrg[r.Org]
-				c[1]++
-				if r.UsesComplianceWorkflow {
-					scopedCompliance++
-					c[0]++
-				}
-				scopedByOrg[r.Org] = c
-				if r.HasLicense {
-					scopedLicense++
-				}
-				if r.HasSecurity {
-					scopedSecurity++
-				}
-				if r.DefaultBranchProtected {
-					scopedProtected++
-				}
-			}
-		}
-		if lang := r.PrimaryLang; lang != "" && status != "archived" {
-			langCounts[lang]++
-		}
-	}
-	data.Orgs = orgs
-	data.StatusActiveCount = scopedActive
-
-	// Status-header percentages use active own public repos as the
-	// denominator: stale repos can't realistically be onboarded, and
-	// private repos and forks are outside the program's goal.
-	data.StatusComplianceAdoption = formatActiveRatio(scopedCompliance, scopedActive)
-	var byOrg []string
-	for _, o := range orgs {
-		if c, ok := scopedByOrg[o.Name]; ok {
-			byOrg = append(byOrg, fmt.Sprintf("%s %d / %d", o.Name, c[0], c[1]))
-		}
-	}
-	data.StatusComplianceByOrg = strings.Join(byOrg, ", ")
-	data.StatusLicense = formatActiveAndOverall(scopedLicense, scopedActive, ownPublicLicense, ownPublicAll)
-	data.StatusSecurityPolicy = formatActiveRatio(scopedSecurity, scopedActive)
-	data.StatusBranchProtection = formatActiveRatio(scopedProtected, scopedActive)
-
-	if data.HasDiff {
-		data.StatusComplianceDelta = formatDelta(
-			countActiveCompliance(allRepos, staleCutoff) - countActiveCompliance(prevRepos, staleCutoff))
-		data.StatusLicenseDelta = formatDelta(
-			countActiveLicense(allRepos, staleCutoff) - countActiveLicense(prevRepos, staleCutoff))
-
-		prevActive := countActive(prevRepos, staleCutoff)
-		if delta := data.StatusActiveCount - prevActive; delta != 0 {
-			data.HasActiveCountDelta = true
-			data.StatusActiveDelta = formatDelta(delta)
-		}
-	}
-
-	var secretsVulnChecks, licenseChecks []ComplianceCheck
-	for _, r := range allRepos {
-		if !r.UsesComplianceWorkflow || r.IsArchived {
-			continue
-		}
-		checks := r.ComplianceChecks
-		if checks == nil {
-			// Workflow flag is set but enrichment returned no data (API
-			// failure, fixture omission). Render an empty row so the gap
-			// stays visible rather than silently dropping the repo.
-			checks = &ComplianceChecks{
-				SecretsVuln: ComplianceCheck{Status: "no_run"},
-				License:     ComplianceCheck{Status: "no_run"},
-			}
-		}
-		row := complianceRow{
-			FullName:        r.FullName,
-			URL:             r.URL,
-			SecretsVulnCell: renderCheckCell(checks.SecretsVuln, now),
-			LicenseCell:     renderCheckCell(checks.License, now),
-			hasFailure:      checks.SecretsVuln.Status == "failure" || checks.License.Status == "failure",
-			hasInProgress:   checks.SecretsVuln.Status == "in_progress" || checks.License.Status == "in_progress",
-		}
-		if checks.License.CompletedAt != nil {
-			row.licenseCompletedAt = *checks.License.CompletedAt
-		}
-		data.Compliance = append(data.Compliance, row)
-		data.ComplianceCount++
-		secretsVulnChecks = append(secretsVulnChecks, checks.SecretsVuln)
-		licenseChecks = append(licenseChecks, checks.License)
-	}
-
-	// Sort: anything needing attention floats up. Failures > in-progress >
-	// oldest license check > alphabetical. Stable sort preserves alpha
-	// order within a tier.
-	sort.SliceStable(data.Compliance, func(i, j int) bool {
-		a, b := data.Compliance[i], data.Compliance[j]
-		if a.hasFailure != b.hasFailure {
-			return a.hasFailure
-		}
-		if a.hasInProgress != b.hasInProgress {
-			return a.hasInProgress
-		}
-		if !a.licenseCompletedAt.Equal(b.licenseCompletedAt) {
-			return a.licenseCompletedAt.Before(b.licenseCompletedAt)
-		}
-		return a.FullName < b.FullName
-	})
-
-	data.StatusSecretsVulnSummary = formatChecksSummary(secretsVulnChecks, now, false)
-	data.StatusLicenseChecksSummary = formatChecksSummary(licenseChecks, now, true)
-
-	for _, r := range allRepos {
-		if r.HasLicense || r.Visibility != "public" || r.IsArchived {
-			continue
-		}
-		data.MissingLicensePublic = append(data.MissingLicensePublic, missingLicenseRow{
-			Org:        r.Org,
-			Name:       r.Name,
-			URL:        r.URL,
-			PushedAt:   r.PushedAt,
-			OwnerLabel: ownerLabel(r),
-		})
-	}
-	sort.Slice(data.MissingLicensePublic, func(i, j int) bool {
-		return data.MissingLicensePublic[i].PushedAt.After(data.MissingLicensePublic[j].PushedAt)
-	})
-
-	for _, r := range allRepos {
-		if r.UsesComplianceWorkflow || r.IsArchived || r.Visibility != "public" {
-			continue
-		}
-		// Status here is "active" or "stale" only — archived repos were
-		// dropped above; the unified status helper would otherwise also
-		// return "archived".
-		data.MigrationPriority = append(data.MigrationPriority, migrationPriorityRow{
-			Org:        r.Org,
-			Name:       r.Name,
-			URL:        r.URL,
-			Stars:      r.Stars,
-			PushedAt:   r.PushedAt,
-			Status:     repoStatus(r, staleCutoff),
-			OwnerLabel: ownerLabel(r),
-		})
-	}
-	sort.Slice(data.MigrationPriority, func(i, j int) bool {
-		a, b := data.MigrationPriority[i], data.MigrationPriority[j]
-		if a.Stars != b.Stars {
-			return a.Stars > b.Stars
-		}
-		return a.PushedAt.After(b.PushedAt)
-	})
-
-	for _, r := range allRepos {
-		if repoStatus(r, staleCutoff) != "stale" {
-			continue
-		}
-		if reason, ok := opts.Keep[r.FullName]; ok {
-			data.Kept = append(data.Kept, keptRow{
-				Org:      r.Org,
-				Name:     r.Name,
-				URL:      r.URL,
-				PushedAt: r.PushedAt,
-				Reason:   reason,
-			})
-			continue
-		}
-		data.ArchiveCandidates = append(data.ArchiveCandidates, archiveRow{
-			Org:      r.Org,
-			Name:     r.Name,
-			URL:      r.URL,
-			Stars:    r.Stars,
-			Forks:    r.Forks,
-			PushedAt: r.PushedAt,
-			Hint:     archiveHint(r, now),
-		})
-	}
-	sort.Slice(data.ArchiveCandidates, func(i, j int) bool {
-		return data.ArchiveCandidates[i].PushedAt.Before(data.ArchiveCandidates[j].PushedAt)
-	})
-	sort.Slice(data.Kept, func(i, j int) bool {
-		return data.Kept[i].Org+"/"+data.Kept[i].Name < data.Kept[j].Org+"/"+data.Kept[j].Name
-	})
-
-	for name, count := range langCounts {
-		data.Languages = append(data.Languages, langRow{Name: name, Count: count})
-	}
-	sort.Slice(data.Languages, func(i, j int) bool {
-		if data.Languages[i].Count != data.Languages[j].Count {
-			return data.Languages[i].Count > data.Languages[j].Count
-		}
-		return data.Languages[i].Name < data.Languages[j].Name
-	})
-
-	starSorted := make([]Repository, 0, len(allRepos))
-	for _, r := range allRepos {
-		if !r.IsArchived {
-			starSorted = append(starSorted, r)
-		}
-	}
-	sort.Slice(starSorted, func(i, j int) bool {
-		if starSorted[i].Stars != starSorted[j].Stars {
-			return starSorted[i].Stars > starSorted[j].Stars
-		}
-		return starSorted[i].FullName < starSorted[j].FullName
-	})
-	limit := 20
-	if len(starSorted) < limit {
-		limit = len(starSorted)
-	}
-	for i := 0; i < limit; i++ {
-		r := starSorted[i]
-		data.TopStars = append(data.TopStars, topStarRow{
-			Org:   r.Org,
-			Name:  r.Name,
-			Stars: r.Stars,
-			Forks: r.Forks,
-		})
-	}
-
-	tmpl, err := template.New("report").Parse(reportTemplate)
+	tmpl, err := template.New("report").Funcs(template.FuncMap{
+		"inc": func(i int) int { return i + 1 },
+	}).Parse(reportTemplate)
 	if err != nil {
 		return fmt.Errorf("parse template: %w", err)
 	}
-
 	var buf bytes.Buffer
 	if err := tmpl.Execute(&buf, data); err != nil {
 		return fmt.Errorf("render template: %w", err)
@@ -491,312 +203,729 @@ func GenerateReport(inputDir, outputPath string, opts ReportOptions) error {
 	return atomicWrite(filepath.Dir(outputPath), outputPath, buf.Bytes())
 }
 
-// snapshotDate returns the most plausible "as of" date for a slice of repos,
-// i.e. the first non-zero CollectedAt encountered.
-func snapshotDate(repos []Repository) time.Time {
+// buildReport turns the repositories of one snapshot, and optionally the
+// diff to an older one, into the template model. Ages and the stale cutoff
+// are measured from the time the snapshot was collected, so that a report
+// on an older snapshot shows the state of that day.
+func buildReport(repos []Repository, orgs []string, diff *Diff, opts ReportOptions, generated time.Time) reportData {
+	now := snapshotDate(repos)
+	if now.IsZero() {
+		now = generated
+	}
+	staleCutoff := now.Add(-365 * 24 * time.Hour)
+	names := newNamer(repos)
 	for _, r := range repos {
-		if !r.CollectedAt.IsZero() {
-			return r.CollectedAt
+		if !contains(orgs, r.Org) {
+			orgs = append(orgs, r.Org)
 		}
 	}
-	return time.Time{}
-}
 
-// stripDiffHeader removes the leading "## Diff: ..." line so the report's
-// own "## Changes since previous snapshot" header isn't followed immediately
-// by another H2 of the same logical section.
-func stripDiffHeader(md string) string {
-	if !strings.HasPrefix(md, "## Diff:") {
-		return md
+	data := reportData{
+		Title:       "OSS inventory · " + now.Format("2 Jan 2006"),
+		GeneratedAt: generated.Format("2006-01-02 15:04 UTC"),
+		StatusOrgs:  orgs,
 	}
-	if i := strings.Index(md, "\n"); i >= 0 {
-		return strings.TrimLeft(md[i+1:], "\n")
-	}
-	return md
-}
 
-// formatRatio renders "n / total repos (p%)". When total is zero, percentage
-// shows as "0%" rather than dividing by zero.
-func formatRatio(n, total int) string {
-	if total == 0 {
-		return fmt.Sprintf("%d / %d repos (0%%)", n, total)
-	}
-	pct := int(math.Round(100 * float64(n) / float64(total)))
-	return fmt.Sprintf("%d / %d repos (%d%%)", n, total, pct)
-}
-
-// formatActiveRatio is formatRatio specialized to the denominator used in
-// the status header, active own public repos. Spelling it out in the
-// rendered string is what makes the percentage interpretable to a reader
-// who hasn't seen the Status definitions footer yet.
-func formatActiveRatio(n, activeTotal int) string {
-	if activeTotal == 0 {
-		return fmt.Sprintf("%d / %d active own public repos (0%%)", n, activeTotal)
-	}
-	pct := int(math.Round(100 * float64(n) / float64(activeTotal)))
-	return fmt.Sprintf("%d / %d active own public repos (%d%%)", n, activeTotal, pct)
-}
-
-// formatActiveAndOverall is used for license compliance — legal obligation
-// applies regardless of activity, so we surface both the active-only ratio
-// (to set realistic targets) and the overall ratio (to keep the absolute
-// gap visible).
-func formatActiveAndOverall(activeN, activeTotal, overallN, overallTotal int) string {
-	active := formatActiveRatio(activeN, activeTotal)
-	overallPct := 0
-	if overallTotal > 0 {
-		overallPct = int(math.Round(100 * float64(overallN) / float64(overallTotal)))
-	}
-	return fmt.Sprintf("%s — including stale: %d / %d (%d%%)", active, overallN, overallTotal, overallPct)
-}
-
-// formatDelta renders "+N" / "-N" / "unchanged" for status-bullet deltas.
-func formatDelta(d int) string {
-	switch {
-	case d > 0:
-		return fmt.Sprintf("+%d", d)
-	case d < 0:
-		return fmt.Sprintf("%d", d)
-	default:
-		return "unchanged"
-	}
-}
-
-// countActive returns how many own public repos in the slice are currently
-// active (not archived, pushed within staleCutoff). Used for the active-count
-// delta in the status header.
-func countActive(repos []Repository, staleCutoff time.Time) int {
-	n := 0
+	// The repositories the program is about: own public ones, not
+	// archived, pushed in the last year.
+	var scoped []Repository
 	for _, r := range repos {
 		if ownPublic(r) && repoStatus(r, staleCutoff) == "active" {
-			n++
+			scoped = append(scoped, r)
 		}
 	}
-	return n
+
+	data.StatusRows = statusRows(repos, scoped, orgs, now)
+	data.Todos = todos(repos, scoped, orgs, diff, opts.Keep, names, now, staleCutoff)
+	checks := complianceRows(repos, names, now)
+	data.Checks = checks
+	data.ChecksSummary, data.ChecksOpen = checksSummary(repos, checks, now)
+	data.Onboard, data.OnboardMore, data.OnboardNote = onboardRows(repos, scoped)
+	data.ArchiveCandidates, data.Kept = archiveRows(repos, opts.Keep, now, staleCutoff)
+	data.Inventory, data.InventoryTotal = inventoryRows(repos, orgs, staleCutoff)
+	data.LanguagesLine, data.StarsLine = statsLines(repos, names)
+
+	if diff != nil {
+		data.HasDiff = true
+		data.DiffSince = diff.FromDate.Format("2 Jan")
+		data.ChangeBullets = changeBullets(*diff, names)
+		data.DiffMarkdown = strings.TrimRight(stripDiffHeader(RenderDiffMarkdown(*diff)), "\n")
+	}
+
+	// Header: the whole situation in one line, plus where to look further.
+	summary := []string{fmt.Sprintf("**%s**", plural(len(data.Todos), "thing to do", "things to do"))}
+	if len(data.Todos) == 0 {
+		summary[0] = "**Nothing to do**"
+	}
+	if diff != nil {
+		summary = append(summary, plural(len(diff.NewlyPublic()), "new public repo", "new public repos"))
+	}
+	summary = append(summary, checksHeadline(checks))
+	data.Summary = strings.Join(summary, " · ")
+
+	var links []string
+	if diff != nil && !diff.FromDate.IsZero() {
+		since := "Compared with " + diff.FromDate.Format("2 Jan 2006")
+		if opts.ArchiveURL != "" {
+			since += fmt.Sprintf(" · [previous report](%s/reports/%s-summary.md)", opts.ArchiveURL, diff.FromDate.Format("2006-01-02"))
+		}
+		links = append(links, since)
+	}
+	if opts.ArchiveURL != "" {
+		links = append(links, fmt.Sprintf("[data](%s/data/%s)", opts.ArchiveURL, now.Format("2006-01-02")))
+	}
+	data.Links = strings.Join(links, " · ")
+
+	return data
 }
 
-// countActiveCompliance returns how many active own public repos use the central
-// compliance workflow. Active-only is what the diff delta should compare,
-// since adoption progress is only meaningful among onboardable repos.
-func countActiveCompliance(repos []Repository, staleCutoff time.Time) int {
-	n := 0
+// statusRows renders the status table: one row per measure, one column per
+// organization, over the active own public repositories.
+func statusRows(repos, scoped []Repository, orgs []string, now time.Time) []statusRow {
+	measures := []struct {
+		name string
+		ok   func(Repository) bool
+	}{
+		{"Compliance workflow", func(r Repository) bool { return r.UsesComplianceWorkflow }},
+		{"LICENSE", func(r Repository) bool { return r.HasLicense }},
+		{"Security policy", func(r Repository) bool { return r.HasSecurity }},
+		{"Protected default branch", func(r Repository) bool { return r.DefaultBranchProtected }},
+	}
+	var rows []statusRow
+	for _, m := range measures {
+		rows = append(rows, ratioRow(m.name, scoped, orgs, func(Repository) bool { return true }, m.ok))
+	}
+	// The checks run in every repository with the workflow, private ones
+	// included.
+	return append(rows, ratioRow("Compliance checks green", repos, orgs,
+		func(r Repository) bool { return r.UsesComplianceWorkflow && !r.IsArchived },
+		func(r Repository) bool { return len(checkProblems(r, now)) == 0 }))
+}
+
+// ratioRow counts, per organization, how many of the repositories that
+// count also pass.
+func ratioRow(name string, repos []Repository, orgs []string, counts, ok func(Repository) bool) statusRow {
+	row := statusRow{Name: name}
+	var n, total int
+	for _, org := range orgs {
+		var on, ot int
+		for _, r := range repos {
+			if r.Org != org || !counts(r) {
+				continue
+			}
+			ot++
+			if ok(r) {
+				on++
+			}
+		}
+		row.Cells = append(row.Cells, ratioCell(on, ot))
+		n += on
+		total += ot
+	}
+	row.Total = "–"
+	if total > 0 {
+		row.Total = fmt.Sprintf("%d / %d", n, total)
+	}
+	return row
+}
+
+// ratioCell renders "n / total" with a traffic light: all, some, or
+// hardly any (under a quarter).
+func ratioCell(n, total int) string {
+	switch {
+	case total == 0:
+		return "–"
+	case n == total:
+		return fmt.Sprintf("✅ %d / %d", n, total)
+	case n*4 < total:
+		return fmt.Sprintf("🔴 %d / %d", n, total)
+	default:
+		return fmt.Sprintf("🟡 %d / %d", n, total)
+	}
+}
+
+// todos derives the "To do" list, most urgent first. Each entry is
+// something a person has to decide or change; an empty list means there
+// is nothing to do.
+func todos(repos, scoped []Repository, orgs []string, diff *Diff, keep map[string]string, names namer, now, staleCutoff time.Time) []todo {
+	var out []todo
+
+	// Compliance checks that failed, never ran or stopped running.
+	var broken []string
+	for _, r := range sortedByName(repos) {
+		if !r.UsesComplianceWorkflow || r.IsArchived {
+			continue
+		}
+		if p := checkProblems(r, now); len(p) > 0 {
+			broken = append(broken, fmt.Sprintf("%s (%s)", names.link(r), strings.Join(p, ", ")))
+		}
+	}
+	if len(broken) > 0 {
+		out = append(out, todo{
+			Icon:   "❌",
+			Title:  plural(len(broken), "repo with compliance checks that need attention", "repos with compliance checks that need attention"),
+			Detail: strings.Join(broken, ", "),
+			Action: "Open the run and fix the finding or the workflow.",
+		})
+	}
+
+	// Repositories that became public: nobody has reviewed them yet.
+	if diff != nil {
+		byName := map[string]Repository{}
+		for _, r := range repos {
+			byName[r.FullName] = r
+		}
+		var opened []Repository
+		for _, n := range diff.NewlyPublic() {
+			if r, ok := byName[n]; ok {
+				opened = append(opened, r)
+			}
+		}
+		if len(opened) > 0 {
+			out = append(out, todo{
+				Icon:   "🆕",
+				Title:  plural(len(opened), "repo became public", "repos became public"),
+				Detail: names.links(opened),
+				Action: "Check what they publish. They need a LICENSE, a security policy and the compliance workflow.",
+			})
+		}
+	}
+
+	// Public repositories without a LICENSE, forks included.
+	var unlicensed []Repository
+	for _, r := range sortedByName(repos) {
+		if r.Visibility == "public" && !r.IsArchived && !r.HasLicense {
+			unlicensed = append(unlicensed, r)
+		}
+	}
+	if len(unlicensed) > 0 {
+		out = append(out, todo{
+			Icon:   "⚖️",
+			Title:  plural(len(unlicensed), "public repo without a LICENSE", "public repos without a LICENSE"),
+			Detail: names.links(unlicensed),
+			Action: "Add a LICENSE, or archive the repo.",
+		})
+	}
+
+	// Branch protection and security policy, per organization.
+	for _, org := range orgs {
+		var unprotected []Repository
+		for _, r := range sortedByName(scoped) {
+			if r.Org == org && !r.DefaultBranchProtected {
+				unprotected = append(unprotected, r)
+			}
+		}
+		if len(unprotected) > 0 {
+			out = append(out, todo{
+				Icon:   "🔓",
+				Title:  fmt.Sprintf("%s (%s)", plural(len(unprotected), "repo without a protected default branch", "repos without a protected default branch"), org),
+				Detail: names.links(unprotected),
+				Action: "Add them to a ruleset of the organization.",
+			})
+		}
+	}
+	for _, org := range orgs {
+		var noPolicy []Repository
+		for _, r := range sortedByName(scoped) {
+			if r.Org == org && !r.HasSecurity {
+				noPolicy = append(noPolicy, r)
+			}
+		}
+		if len(noPolicy) == 0 {
+			continue
+		}
+		// A repository without a policy means the organization has no
+		// public default one: it would have been inherited.
+		t := todo{
+			Icon:   "📄",
+			Title:  fmt.Sprintf("%s (%s)", plural(len(noPolicy), "repo without a security policy", "repos without a security policy"), org),
+			Action: fmt.Sprintf("One `SECURITY.md` in [%[1]s/.github](https://github.com/%[1]s/.github) covers all of them.", org),
+		}
+		if len(noPolicy) <= listLimit {
+			t.Detail = names.links(noPolicy)
+		}
+		out = append(out, t)
+	}
+
+	// Stale repositories nobody has decided about yet, by kind of decision.
+	groups := []struct {
+		hint, title, action string
+	}{
+		{hintArchive, "Archive: %s", "No push for over two years and little interest. Archive them, or add them to `keep` in `config/inventory.yml`."},
+		{hintPopular, "Archive or keep: %s", "Decide with the owners, see [Archive candidates](#archive-candidates)."},
+		{hintRecent, "Still in use? %s", "Ask the owners. If they stay, add them to `keep` in `config/inventory.yml`."},
+		{hintFork, "Still needed? %s", "Check whether the upstream project still matters."},
+	}
+	for _, g := range groups {
+		var rs []Repository
+		for _, r := range repos {
+			if repoStatus(r, staleCutoff) != "stale" || archiveHint(r, now) != g.hint {
+				continue
+			}
+			if _, kept := keep[r.FullName]; kept {
+				continue
+			}
+			rs = append(rs, r)
+		}
+		if len(rs) == 0 {
+			continue
+		}
+		sort.Slice(rs, func(i, j int) bool { return rs[i].PushedAt.Before(rs[j].PushedAt) })
+		out = append(out, todo{
+			Icon:   "🗄️",
+			Title:  fmt.Sprintf(g.title, plural(len(rs), "stale repo", "stale repos")),
+			Detail: names.links(rs),
+			Action: g.action,
+		})
+	}
+	return out
+}
+
+// checkProblems lists what is wrong with a repository's compliance checks:
+// a failed check, a check that never ran, or a license check so old that
+// the weekly schedule must have stopped.
+func checkProblems(r Repository, now time.Time) []string {
+	c := r.ComplianceChecks
+	if c == nil {
+		return []string{"no check data"}
+	}
+	var p []string
+	for _, k := range []struct {
+		name  string
+		check ComplianceCheck
+	}{{"secrets/vuln", c.SecretsVuln}, {"license", c.License}} {
+		switch k.check.Status {
+		case "failure":
+			p = append(p, k.name+" failed")
+		case "no_run":
+			p = append(p, k.name+" never ran")
+		}
+	}
+	if c.License.CompletedAt != nil && now.Sub(*c.License.CompletedAt) > licenseCheckMaxAge {
+		p = append(p, "license check older than "+humanDuration(licenseCheckMaxAge))
+	}
+	return p
+}
+
+func complianceRows(repos []Repository, names namer, now time.Time) []complianceRow {
+	var rows []complianceRow
 	for _, r := range repos {
-		if r.UsesComplianceWorkflow && ownPublic(r) && repoStatus(r, staleCutoff) == "active" {
-			n++
+		if !r.UsesComplianceWorkflow || r.IsArchived {
+			continue
 		}
+		c := r.ComplianceChecks
+		if c == nil {
+			c = &ComplianceChecks{SecretsVuln: ComplianceCheck{Status: "no_run"}, License: ComplianceCheck{Status: "no_run"}}
+		}
+		row := complianceRow{
+			Repo:            names.link(r),
+			SecretsVulnCell: renderCheckCell(c.SecretsVuln, now),
+			LicenseCell:     renderCheckCell(c.License, now),
+			fullName:        r.FullName,
+			needsAttention:  len(checkProblems(r, now)) > 0,
+		}
+		if c.License.CompletedAt != nil {
+			row.licenseCompletedAt = *c.License.CompletedAt
+		}
+		rows = append(rows, row)
 	}
-	return n
+	// Anything needing attention first, then the oldest license check.
+	sort.SliceStable(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
+		if a.needsAttention != b.needsAttention {
+			return a.needsAttention
+		}
+		if !a.licenseCompletedAt.Equal(b.licenseCompletedAt) {
+			return a.licenseCompletedAt.Before(b.licenseCompletedAt)
+		}
+		return a.fullName < b.fullName
+	})
+	return rows
 }
 
-// countActiveLicense returns how many active own public repos have a LICENSE file.
-func countActiveLicense(repos []Repository, staleCutoff time.Time) int {
-	n := 0
+// checksSummary is the sentence above the checks table, and whether the
+// table should be open: it is folded away when everything is green.
+func checksSummary(repos []Repository, rows []complianceRow, now time.Time) (string, bool) {
+	if len(rows) == 0 {
+		return "_No repository uses the central compliance workflow._", false
+	}
+	var bad int
+	for _, r := range rows {
+		if r.needsAttention {
+			bad++
+		}
+	}
+	if bad > 0 {
+		return fmt.Sprintf("❌ **%d of %d repos need attention.**", bad, len(rows)), true
+	}
+	var newest, oldest time.Time
 	for _, r := range repos {
-		if r.HasLicense && ownPublic(r) && repoStatus(r, staleCutoff) == "active" {
-			n++
+		if !r.UsesComplianceWorkflow || r.IsArchived || r.ComplianceChecks == nil {
+			continue
+		}
+		for _, c := range []ComplianceCheck{r.ComplianceChecks.SecretsVuln, r.ComplianceChecks.License} {
+			if c.CompletedAt == nil {
+				continue
+			}
+			if newest.IsZero() || c.CompletedAt.After(newest) {
+				newest = *c.CompletedAt
+			}
+			if oldest.IsZero() || c.CompletedAt.Before(oldest) {
+				oldest = *c.CompletedAt
+			}
 		}
 	}
-	return n
+	s := fmt.Sprintf("✅ **All %d repos green.**", len(rows))
+	if !newest.IsZero() {
+		s += fmt.Sprintf(" Newest check %s ago, oldest %s ago.", humanDuration(now.Sub(newest)), humanDuration(now.Sub(oldest)))
+	}
+	return s, false
 }
 
-// humanRelative buckets t-now into "X minutes/hours/days/weeks ago".
-// Zero times render as "—" so empty cells are visually distinct.
-func humanRelative(t, now time.Time) string {
-	if t.IsZero() {
-		return "—"
+// checksHeadline is the checks part of the header line.
+func checksHeadline(rows []complianceRow) string {
+	var bad int
+	for _, r := range rows {
+		if r.needsAttention {
+			bad++
+		}
 	}
-	d := now.Sub(t)
+	switch {
+	case len(rows) == 0:
+		return "no compliance checks yet"
+	case bad == 0:
+		return fmt.Sprintf("all %d compliance checks green", len(rows))
+	default:
+		return fmt.Sprintf("%d of %d compliance checks need attention", bad, len(rows))
+	}
+}
+
+// onboardRows lists the active own public repositories without the
+// workflow, most stars first: the first five, the rest, and a note on what
+// is left out.
+func onboardRows(repos, scoped []Repository) (top, more []onboardRow, note string) {
+	var rs []Repository
+	for _, r := range scoped {
+		if !r.UsesComplianceWorkflow {
+			rs = append(rs, r)
+		}
+	}
+	sort.Slice(rs, func(i, j int) bool {
+		if rs[i].Stars != rs[j].Stars {
+			return rs[i].Stars > rs[j].Stars
+		}
+		return rs[i].FullName < rs[j].FullName
+	})
+	for i, r := range rs {
+		row := onboardRow{Repo: fmt.Sprintf("[%s](%s)", r.FullName, r.URL), Stars: r.Stars, Owner: ownerCell(r)}
+		if i < 5 {
+			top = append(top, row)
+		} else {
+			more = append(more, row)
+		}
+	}
+	var forks int
+	for _, r := range repos {
+		if r.IsFork && r.Visibility == "public" && !r.IsArchived && !r.UsesComplianceWorkflow {
+			forks++
+		}
+	}
+	note = "Not listed: stale repos, see [Archive candidates](#archive-candidates)."
+	if forks > 0 {
+		note = fmt.Sprintf("Not listed: %s (out of scope) and stale repos, see [Archive candidates](#archive-candidates).", plural(forks, "fork", "forks"))
+	}
+	return top, more, note
+}
+
+func archiveRows(repos []Repository, keep map[string]string, now, staleCutoff time.Time) ([]archiveRow, []keptRow) {
+	var rows []archiveRow
+	var kept []keptRow
+	for _, r := range repos {
+		if repoStatus(r, staleCutoff) != "stale" {
+			continue
+		}
+		link := fmt.Sprintf("[%s](%s)", r.FullName, r.URL)
+		if reason, ok := keep[r.FullName]; ok {
+			kept = append(kept, keptRow{Repo: link, Reason: reason})
+			continue
+		}
+		if r.Visibility != "public" {
+			link += " 🔒"
+		}
+		rows = append(rows, archiveRow{
+			Repo:       link,
+			LastPush:   r.PushedAt.Format("Jan 2006"),
+			Stars:      r.Stars,
+			Suggestion: suggestions[archiveHint(r, now)],
+			pushedAt:   r.PushedAt,
+		})
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].pushedAt.Before(rows[j].pushedAt) })
+	sort.Slice(kept, func(i, j int) bool { return kept[i].Repo < kept[j].Repo })
+	return rows, kept
+}
+
+var suggestions = map[string]string{
+	hintArchive: "Archive",
+	hintPopular: "Popular: ask the owner",
+	hintRecent:  "Recent: check whether still used",
+	hintFork:    "Fork: check whether upstream still matters",
+}
+
+func inventoryRows(repos []Repository, orgs []string, staleCutoff time.Time) ([]inventoryRow, inventoryRow) {
+	var rows []inventoryRow
+	total := inventoryRow{Name: "All"}
+	for _, org := range orgs {
+		row := inventoryRow{Name: org}
+		for _, r := range repos {
+			if r.Org != org {
+				continue
+			}
+			row.Total++
+			switch repoStatus(r, staleCutoff) {
+			case "active":
+				row.Active++
+			case "stale":
+				row.Stale++
+			case "archived":
+				row.Archived++
+				continue
+			}
+			switch {
+			case r.IsFork:
+				row.Forks++
+			case r.Visibility == "public":
+				row.OwnPublic++
+			default:
+				row.Private++
+			}
+		}
+		total.Active += row.Active
+		total.Stale += row.Stale
+		total.Archived += row.Archived
+		total.Total += row.Total
+		total.OwnPublic += row.OwnPublic
+		total.Private += row.Private
+		total.Forks += row.Forks
+		rows = append(rows, row)
+	}
+	return rows, total
+}
+
+// statsLines renders the languages and the most-starred repositories, both
+// over the repositories not archived, as one line each.
+func statsLines(repos []Repository, names namer) (string, string) {
+	counts := map[string]int{}
+	var live []Repository
+	for _, r := range repos {
+		if r.IsArchived {
+			continue
+		}
+		live = append(live, r)
+		if r.PrimaryLang != "" {
+			counts[r.PrimaryLang]++
+		}
+	}
+	type lang struct {
+		name  string
+		count int
+	}
+	var langs []lang
+	for n, c := range counts {
+		langs = append(langs, lang{n, c})
+	}
+	sort.Slice(langs, func(i, j int) bool {
+		if langs[i].count != langs[j].count {
+			return langs[i].count > langs[j].count
+		}
+		return langs[i].name < langs[j].name
+	})
+	var parts []string
+	for _, l := range langs {
+		parts = append(parts, fmt.Sprintf("%s %d", l.name, l.count))
+	}
+
+	sort.Slice(live, func(i, j int) bool {
+		if live[i].Stars != live[j].Stars {
+			return live[i].Stars > live[j].Stars
+		}
+		return live[i].FullName < live[j].FullName
+	})
+	var stars []string
+	for i, r := range live {
+		if i == 10 || r.Stars == 0 {
+			break
+		}
+		stars = append(stars, fmt.Sprintf("%s %d", names.name(r.FullName), r.Stars))
+	}
+	return strings.Join(parts, " · "), strings.Join(stars, " · ")
+}
+
+// changeBullets condenses a diff into a few lines, the most important
+// first. The full diff goes into a folded section below them.
+func changeBullets(d Diff, names namer) []string {
+	var out []string
+	if np := d.NewlyPublic(); len(np) > 0 {
+		out = append(out, fmt.Sprintf("🆕 **%s:** %s", plural(len(np), "new public repo", "new public repos"), names.list(np)))
+	} else {
+		out = append(out, "🆕 **No new public repos**")
+	}
+
+	add := func(icon, label string, items []string) {
+		if len(items) > 0 {
+			out = append(out, fmt.Sprintf("%s %s: %s", icon, label, names.list(items)))
+		}
+	}
+	withNotes := func(es []DiffEntry) []string {
+		var s []string
+		for _, e := range es {
+			if e.Note != "" {
+				s = append(s, fmt.Sprintf("%s (%s)", e.FullName, e.Note))
+			} else {
+				s = append(s, e.FullName)
+			}
+		}
+		return s
+	}
+	suffixed := func(items []string, suffix string) []string {
+		var s []string
+		for _, n := range items {
+			s = append(s, n+" ("+suffix+")")
+		}
+		return s
+	}
+
+	add("❌", "Checks failed", append(suffixed(d.SecretsVulnFlippedToFailure, "secrets/vuln"), suffixed(d.LicenseFlippedToFailure, "license")...))
+	add("➖", "Left the compliance workflow", d.ComplianceRemoved)
+	add("⚖️", "License removed", withNotes(d.LicenseRemoved))
+	add("➕", "Joined the compliance workflow", d.ComplianceAdded)
+	add("✅", "Checks green again", append(suffixed(d.SecretsVulnFlippedToSuccess, "secrets/vuln"), suffixed(d.LicenseFlippedToSuccess, "license")...))
+	add("⚖️", "License added or changed", append(withNotes(d.LicenseAdded), withNotes(d.LicenseChanged)...))
+
+	var private, others []string
+	for _, e := range d.VisibilityChanged {
+		if !strings.HasSuffix(e.Note, "-> public") {
+			private = append(private, e.FullName)
+		}
+	}
+	for _, e := range d.Added {
+		if e.Note != "public" && !strings.HasSuffix(e.Note, "archived") {
+			others = append(others, e.FullName)
+		}
+	}
+	add("🔒", "Made private", private)
+	add("➕", "New private repos", others)
+	if len(d.Archived) > 3 {
+		out = append(out, fmt.Sprintf("🗄️ Archived: %d repos", len(d.Archived)))
+	} else {
+		add("🗄️", "Archived", d.Archived)
+	}
+	add("📤", "Unarchived", d.Unarchived)
+	add("💤", "Became stale", d.BecameStale)
+	add("🌱", "Active again", d.BecameActive)
+	add("🗑️", "Gone (deleted or excluded)", d.Removed)
+	return out
+}
+
+// renderCheckCell renders one check as a short, linked cell: "✅ 9 h".
+func renderCheckCell(c ComplianceCheck, now time.Time) string {
+	var text string
+	switch c.Status {
+	case "no_run":
+		return "– never"
+	case "in_progress":
+		text = "⏳ running"
+	default:
+		emoji := "✅"
+		if c.Status == "failure" {
+			emoji = "❌"
+		}
+		age := "—"
+		if c.CompletedAt != nil {
+			age = shortAge(now.Sub(*c.CompletedAt))
+		}
+		text = emoji + " " + age
+	}
+	if c.URL == "" {
+		return text
+	}
+	return fmt.Sprintf("[%s](%s)", text, c.URL)
+}
+
+// shortAge renders a duration for a table cell: "40 min", "9 h", "3 d".
+func shortAge(d time.Duration) string {
 	if d < 0 {
 		d = -d
 	}
 	switch {
 	case d < time.Hour:
-		m := int(d / time.Minute)
-		if m <= 1 {
-			return "1 minute ago"
-		}
-		return fmt.Sprintf("%d minutes ago", m)
-	case d < 24*time.Hour:
-		h := int(d / time.Hour)
-		if h == 1 {
-			return "1 hour ago"
-		}
-		return fmt.Sprintf("%d hours ago", h)
-	case d < 14*24*time.Hour:
-		days := int(d / (24 * time.Hour))
-		if days == 1 {
-			return "1 day ago"
-		}
-		return fmt.Sprintf("%d days ago", days)
+		return fmt.Sprintf("%d min", int(d/time.Minute))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%d h", int(d/time.Hour))
 	default:
-		weeks := int(d / (7 * 24 * time.Hour))
-		if weeks == 1 {
-			return "1 week ago"
-		}
-		return fmt.Sprintf("%d weeks ago", weeks)
+		return fmt.Sprintf("%d d", int(d/(24*time.Hour)))
 	}
 }
 
-// renderCheckCell produces the per-check Markdown cell for the compliance
-// status table: a status emoji, a relative-time suffix (when known), and a
-// link to the run page (when known). "– never" is the explicit no_run
-// rendering — visually distinct from "❌ failure" so a reader doesn't
-// confuse "we didn't get a signal" with "the signal was bad".
-func renderCheckCell(c ComplianceCheck, now time.Time) string {
-	switch c.Status {
-	case "no_run":
-		return "– never"
-	case "in_progress":
-		if c.URL == "" {
-			return "⏳ in progress"
-		}
-		return fmt.Sprintf("[⏳ in progress](%s)", c.URL)
-	}
-	emoji := "✅"
-	if c.Status == "failure" {
-		emoji = "❌"
-	}
-	rel := "—"
-	if c.CompletedAt != nil {
-		rel = humanRelative(*c.CompletedAt, now)
-	}
-	if c.URL == "" {
-		return fmt.Sprintf("%s %s", emoji, rel)
-	}
-	return fmt.Sprintf("[%s %s](%s)", emoji, rel, c.URL)
-}
-
-// formatChecksSummary renders a status-header bullet for one check kind:
-// "<n> ✅ / <m> ❌ (median age: <d>[, oldest: <d>])" — or "none yet" when
-// there are no completed checks at all. no_run and in_progress checks are
-// excluded from both counters since neither has a verdict.
-//
-// Median age spans both successful and failed checks: staleness of the
-// signal matters regardless of its verdict. The oldest-age suffix is
-// appended only for the license summary (includeOldest=true) since
-// staleness of license data is the more pressing operational concern.
-func formatChecksSummary(checks []ComplianceCheck, now time.Time, includeOldest bool) string {
-	var successes, failures int
-	var ages []time.Duration
-	for _, c := range checks {
-		switch c.Status {
-		case "success":
-			successes++
-		case "failure":
-			failures++
-		default:
-			continue
-		}
-		if c.CompletedAt != nil {
-			ages = append(ages, now.Sub(*c.CompletedAt))
-		}
-	}
-	if successes+failures == 0 {
-		return "none yet"
-	}
-	out := fmt.Sprintf("%d ✅ / %d ❌", successes, failures)
-	if len(ages) == 0 {
-		return out
-	}
-	sort.Slice(ages, func(i, j int) bool { return ages[i] < ages[j] })
-	median := ages[len(ages)/2]
-	out += fmt.Sprintf(" (median age: %s", humanDuration(median))
-	if includeOldest {
-		out += fmt.Sprintf(", oldest: %s", humanDuration(ages[len(ages)-1]))
-	}
-	out += ")"
-	return out
-}
-
-// humanDuration is humanRelative without the "ago" suffix — for situations
-// where the value is a span (median age, oldest age) rather than a moment
-// in time.
+// humanDuration renders a duration for running text: "9 hours", "10 days".
 func humanDuration(d time.Duration) string {
 	if d < 0 {
 		d = -d
 	}
 	switch {
 	case d < time.Hour:
-		m := int(d / time.Minute)
-		if m <= 1 {
-			return "1 minute"
-		}
-		return fmt.Sprintf("%d minutes", m)
-	case d < 24*time.Hour:
-		h := int(d / time.Hour)
-		if h == 1 {
-			return "1 hour"
-		}
-		return fmt.Sprintf("%d hours", h)
+		return plural(int(d/time.Minute), "minute", "minutes")
+	case d < 48*time.Hour:
+		return plural(int(d/time.Hour), "hour", "hours")
 	case d < 14*24*time.Hour:
-		days := int(d / (24 * time.Hour))
-		if days == 1 {
-			return "1 day"
-		}
-		return fmt.Sprintf("%d days", days)
+		return plural(int(d/(24*time.Hour)), "day", "days")
 	default:
-		weeks := int(d / (7 * 24 * time.Hour))
-		if weeks == 1 {
-			return "1 week"
-		}
-		return fmt.Sprintf("%d weeks", weeks)
+		return plural(int(d/(7*24*time.Hour)), "week", "weeks")
 	}
 }
 
-// ownerLabel renders the per-repo Likely owner cell. Missing values show as
-// "(unowned)". CODEOWNERS values already include a leading "@". Top-committer
-// values are GitHub logins without a leading "@", so we prepend one.
-//
-// Suffix vocabulary is explained in the report's "Status definitions"
-// footer:
-//
-//   - (CO)        — owner came from a CODEOWNERS file
-//   - (committer) — owner is the dominant author in the last 100 commits
-//
-// Any "top_committer_*" source is treated the same way so reports can be
-// regenerated against snapshots that predate the rename of "top_committer_90d"
-// to "top_committer_recent".
-func ownerLabel(r Repository) string {
+// ownerCell names the likely owner: from CODEOWNERS as is, otherwise the
+// most frequent recent committer, marked as such.
+func ownerCell(r Repository) string {
 	if r.LikelyOwner == "" {
-		return "(unowned)"
+		return "–"
 	}
+	owner := "@" + strings.TrimPrefix(r.LikelyOwner, "@")
 	if r.LikelyOwnerSource == "codeowners" {
-		owner := r.LikelyOwner
-		if !strings.HasPrefix(owner, "@") {
-			owner = "@" + owner
-		}
-		return fmt.Sprintf("%s (CO)", owner)
+		return owner
 	}
-	if strings.HasPrefix(r.LikelyOwnerSource, "top_committer_") {
-		return fmt.Sprintf("@%s (committer)", strings.TrimPrefix(r.LikelyOwner, "@"))
-	}
-	return r.LikelyOwner
+	return owner + " (committer)"
 }
 
-// archiveHint produces the per-row triage suggestion. Forks get a dedicated
-// hint because the relevance question turns on upstream activity, not stars.
-// "Possibly still active" is a softer label for the 12-24 month range — the
-// repo crossed the stale threshold but isn't ancient enough to recommend
-// archiving outright.
+// Kinds of archive candidates, from archiveHint.
+const (
+	hintFork    = "Fork — check if upstream still relevant"
+	hintPopular = "Decision needed"
+	hintArchive = "Archive recommended"
+	hintRecent  = "Possibly still active — verify before archiving"
+)
+
+// archiveHint sorts a stale repository into the kind of decision it needs.
+// Forks get their own kind because the question turns on upstream
+// activity, not stars. Popular repos (more than 5 stars or forks) need the
+// owner. The rest is archived when untouched for 24 months; between 12 and
+// 24 months, someone should check first.
 func archiveHint(r Repository, now time.Time) string {
 	if r.IsFork {
-		return "Fork — check if upstream still relevant"
+		return hintFork
 	}
 	if r.Stars > 5 || r.Forks > 5 {
-		return "Decision needed"
+		return hintPopular
 	}
-	// 730 days ≈ 24 months, matching the existing 365-day stale cutoff idiom.
 	if now.Sub(r.PushedAt) >= 730*24*time.Hour {
-		return "Archive recommended"
+		return hintArchive
 	}
-	return "Possibly still active — verify before archiving"
+	return hintRecent
 }
 
-// repoStatus returns the unified compliance lifecycle state for a repo.
-// Evaluation order matters: archived overrides everything (a repo is
-// archived even if it was very recently pushed before being archived).
-// IsFork is metadata, not a status — actively maintained forks are
-// independent software with their own compliance posture.
+// repoStatus returns the unified lifecycle state for a repo. Archived
+// overrides everything (a repo is archived even if it was pushed just
+// before). IsFork is metadata, not a status.
 func repoStatus(r Repository, staleCutoff time.Time) string {
 	if r.IsArchived {
 		return "archived"
@@ -812,4 +941,107 @@ func repoStatus(r Repository, staleCutoff time.Time) string {
 // fix; private repositories publish nothing.
 func ownPublic(r Repository) bool {
 	return r.Visibility == "public" && !r.IsFork
+}
+
+// snapshotDate returns the most plausible "as of" date for a slice of repos,
+// i.e. the first non-zero CollectedAt encountered.
+func snapshotDate(repos []Repository) time.Time {
+	for _, r := range repos {
+		if !r.CollectedAt.IsZero() {
+			return r.CollectedAt
+		}
+	}
+	return time.Time{}
+}
+
+// stripDiffHeader removes the leading "## Diff: ..." line of a rendered
+// diff, which the report replaces with its own heading.
+func stripDiffHeader(md string) string {
+	if !strings.HasPrefix(md, "## Diff:") {
+		return md
+	}
+	if i := strings.Index(md, "\n"); i >= 0 {
+		return strings.TrimLeft(md[i+1:], "\n")
+	}
+	return md
+}
+
+// namer shortens "<org>/<repo>" to "<repo>" where no other organization has
+// a repository of that name, and links repositories.
+type namer struct {
+	count map[string]int
+}
+
+func newNamer(repos []Repository) namer {
+	n := namer{count: map[string]int{}}
+	for _, r := range repos {
+		n.count[r.Name]++
+	}
+	return n
+}
+
+func (n namer) name(fullName string) string {
+	_, short, found := strings.Cut(fullName, "/")
+	if !found || n.count[short] > 1 {
+		return fullName
+	}
+	return short
+}
+
+func (n namer) link(r Repository) string {
+	return fmt.Sprintf("[%s](%s)", n.name(r.FullName), r.URL)
+}
+
+// links joins repository links, naming at most listLimit of them.
+func (n namer) links(repos []Repository) string {
+	var s []string
+	for i, r := range repos {
+		if i == listLimit {
+			s = append(s, fmt.Sprintf("and %d more", len(repos)-listLimit))
+			break
+		}
+		s = append(s, n.link(r))
+	}
+	return strings.Join(s, ", ")
+}
+
+// list joins full names, each optionally followed by " (note)", shortened
+// and naming at most listLimit of them.
+func (n namer) list(items []string) string {
+	var s []string
+	for i, it := range items {
+		if i == listLimit {
+			s = append(s, fmt.Sprintf("and %d more", len(items)-listLimit))
+			break
+		}
+		name, note, hasNote := strings.Cut(it, " (")
+		if hasNote {
+			s = append(s, n.name(name)+" ("+note)
+		} else {
+			s = append(s, n.name(name))
+		}
+	}
+	return strings.Join(s, ", ")
+}
+
+func sortedByName(repos []Repository) []Repository {
+	out := append([]Repository(nil), repos...)
+	sort.Slice(out, func(i, j int) bool { return out[i].FullName < out[j].FullName })
+	return out
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}
+
+func contains(s []string, v string) bool {
+	for _, x := range s {
+		if x == v {
+			return true
+		}
+	}
+	return false
 }

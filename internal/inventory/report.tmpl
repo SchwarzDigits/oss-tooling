@@ -1,143 +1,140 @@
-# OSS Inventory Report
+# {{ .Title }}
 
-_Generated {{ .GeneratedAt.Format "2006-01-02 15:04:05 UTC" }} from `{{ .InputDir }}`._
-
-**Status** of own public repositories (public, not a fork; private repositories and forks appear in the tables only):
-- Compliance workflow adoption: **{{ .StatusComplianceAdoption }}**{{ if .StatusComplianceByOrg }} ({{ .StatusComplianceByOrg }}){{ end }}{{ if .HasDiff }} — vs. previous: {{ .StatusComplianceDelta }}{{ end }}
-- License compliance: **{{ .StatusLicense }}**{{ if .HasDiff }} — vs. previous: {{ .StatusLicenseDelta }}{{ end }}
-- Security policy: **{{ .StatusSecurityPolicy }}** (own file or the organization's default)
-- Default branch protected: **{{ .StatusBranchProtection }}** (ruleset or branch protection rule)
-- Latest secrets/vuln checks: **{{ .StatusSecretsVulnSummary }}**
-- Latest license checks: **{{ .StatusLicenseChecksSummary }}**
-{{- if .HasActiveCountDelta }}
-- Active own public repos: **{{ .StatusActiveCount }}** ({{ .StatusActiveDelta }} since previous)
-{{- end }}
-{{- if .HasDiff }}
-- New public repos since previous snapshot (added or made public): **{{ .StatusNewlyPublicSincePrev }}**
-- New repos since previous snapshot: **{{ .StatusNewSincePrev }}**
-- Archived since previous snapshot: **{{ .StatusArchivedSincePrev }}**
+> {{ .Summary }}
+{{- if .Links }}\
+> {{ .Links }}
 {{- end }}
 
-{{ if .HasDiff }}## Changes since previous snapshot
+## To do
+{{ if .Todos }}
+{{ range $i, $t := .Todos -}}
+{{ inc $i }}. {{ $t.Icon }} **{{ $t.Title }}**\
+{{- if $t.Detail }}
+   {{ $t.Detail }}\
+{{- end }}
+   → {{ $t.Action }}
+{{ end -}}
+{{ else }}
+✅ Nothing to do.
+{{ end }}
+## Status
+
+_Active own public repos: public, not a fork, pushed in the last 12 months. Compliance checks: every repo with the workflow._
+
+| |{{ range .StatusOrgs }} {{ . }} |{{ end }} All |
+|---|{{ range .StatusOrgs }}---|{{ end }}---|
+{{- range .StatusRows }}
+| {{ .Name }} |{{ range .Cells }} {{ . }} |{{ end }} {{ .Total }} |
+{{- end }}
+
+✅ all · 🟡 some · 🔴 under a quarter
+{{ if .HasDiff }}
+## Since {{ .DiffSince }}
+
+{{ range .ChangeBullets -}}
+- {{ . }}
+{{ end }}
+<details>
+<summary>All changes</summary>
 
 {{ .DiffMarkdown }}
-{{ end -}}
 
-## Per-organization totals
+</details>
+{{ end }}
+## Compliance checks
 
-_All repositories, private ones and forks included. "Own public" counts the public, unarchived repositories that are not forks._
+{{ .ChecksSummary }}
+{{ if .Checks }}
+<details{{ if .ChecksOpen }} open{{ end }}>
+<summary>Per repo</summary>
 
-| Organization | Active | Stale | Archived | Total | Own public | With LICENSE | Compliance WF |
-|---|---:|---:|---:|---:|---:|---:|---:|
-{{- range .Orgs }}
-| {{ .Name }} | {{ .Active }} | {{ .Stale }} | {{ .Archived }} | {{ .Total }} | {{ .OwnPublic }} | {{ .WithLicense }} | {{ .UsesCompliance }} |
-{{- end }}
-| **All** | **{{ .Totals.Active }}** | **{{ .Totals.Stale }}** | **{{ .Totals.Archived }}** | **{{ .Totals.Total }}** | **{{ .Totals.OwnPublic }}** | **{{ .Totals.WithLicense }}** | **{{ .Totals.UsesCompliance }}** |
-
-## Compliance status
-
-_Per-check status of repositories that use the central compliance workflow. Each cell links to the run in which that check last executed. Rows are sorted with any failing check first, then in-progress, then oldest license check, then alphabetical. "– never" means the check has not yet run for this repo within the lookback window — distinct from "❌ failure"._
-
-{{ if .Compliance -}}
-| Repository | Secrets/Vuln | License (ORT) |
+| Repository | Secrets & vulnerabilities | Licenses (ORT) |
 |---|---|---|
-{{- range .Compliance }}
-| {{ .FullName }} | {{ .SecretsVulnCell }} | {{ .LicenseCell }} |
+{{- range .Checks }}
+| {{ .Repo }} | {{ .SecretsVulnCell }} | {{ .LicenseCell }} |
 {{- end }}
 
-{{ .ComplianceCount }} repos use the central compliance workflow.
-{{- else -}}
-_No repositories use the central compliance workflow._
+</details>
+{{ end }}
+## Next to onboard
+
+_Active own public repos without the compliance workflow, most stars first._
+
+{{ if .Onboard -}}
+| Repository | ★ | Owner |
+|---|---:|---|
+{{- range .Onboard }}
+| {{ .Repo }} | {{ .Stars }} | {{ .Owner }} |
+{{- end }}
+{{ if .OnboardMore }}
+<details>
+<summary>{{ len .OnboardMore }} more</summary>
+
+| Repository | ★ | Owner |
+|---|---:|---|
+{{- range .OnboardMore }}
+| {{ .Repo }} | {{ .Stars }} | {{ .Owner }} |
 {{- end }}
 
-## Action: Public repos missing a LICENSE
+</details>
+{{ end }}
+{{ else -}}
+✅ All of them use the workflow.
 
-_Sorted by last push descending. Recently active repos appear first because they're the most urgent to address._
-
-{{ if .MissingLicensePublic -}}
-| Org | Repository | Last push | Likely owner |
-|---|---|---|---|
-{{- range .MissingLicensePublic }}
-| {{ .Org }} | [{{ .Name }}]({{ .URL }}) | {{ .PushedAt.Format "2006-01-02" }} | {{ .OwnerLabel }} |
-{{- end }}
-{{- else -}}
-_None._
-{{- end }}
-
-## Compliance: Migration Priority
-
-_Public repos without the central compliance workflow, sorted by stars descending. Status is "active" or "stale" — see "Status definitions" at the end of this report._
-
-{{ if .MigrationPriority -}}
-| Org | Repository | Stars | Last push | Status | Likely owner |
-|---|---|---:|---|---|---|
-{{- range .MigrationPriority }}
-| {{ .Org }} | [{{ .Name }}]({{ .URL }}) | {{ .Stars }} | {{ .PushedAt.Format "2006-01-02" }} | {{ .Status }} | {{ .OwnerLabel }} |
-{{- end }}
-{{- else -}}
-_None._
-{{- end }}
+{{ end -}}
+{{ .OnboardNote }}
 
 ## Archive candidates
 
-_Stale repos, private ones included, and triage hints to support archive/keep decisions. Repos kept on purpose are listed below instead. "Archive recommended" for low-engagement repos older than 24 months; "Possibly still active" for the 12-24 month range; "Decision needed" for popular repos; "Fork" if forked from upstream._
+_No push for over 12 months, private repos (🔒) included._
 
 {{ if .ArchiveCandidates -}}
-| Org | Repository | Stars | Forks | Last push | Hint |
-|---|---|---:|---:|---|---|
+| Repository | Last push | ★ | Suggestion |
+|---|---|---:|---|
 {{- range .ArchiveCandidates }}
-| {{ .Org }} | [{{ .Name }}]({{ .URL }}) | {{ .Stars }} | {{ .Forks }} | {{ .PushedAt.Format "2006-01-02" }} | {{ .Hint }} |
+| {{ .Repo }} | {{ .LastPush }} | {{ .Stars }} | {{ .Suggestion }} |
 {{- end }}
-{{- else -}}
-_None._
+{{ else -}}
+✅ None.
+{{ end }}
+{{- if .Kept }}
+Kept on purpose (`keep` in `config/inventory.yml`):
+{{ range .Kept }}
+- {{ .Repo }}: {{ .Reason }}
 {{- end }}
+{{ end }}
+<details>
+<summary>Inventory: all repositories, languages, stars</summary>
 
-{{ if .Kept -}}
-### Kept on purpose
-
-_Stale repos listed under `keep` in `config/inventory.yml`._
-
-| Org | Repository | Last push | Reason |
-|---|---|---|---|
-{{- range .Kept }}
-| {{ .Org }} | [{{ .Name }}]({{ .URL }}) | {{ .PushedAt.Format "2006-01-02" }} | {{ .Reason }} |
+| Organization | Active | Stale | Archived | Total | Own public | Private | Forks |
+|---|---:|---:|---:|---:|---:|---:|---:|
+{{- range .Inventory }}
+| {{ .Name }} | {{ .Active }} | {{ .Stale }} | {{ .Archived }} | {{ .Total }} | {{ .OwnPublic }} | {{ .Private }} | {{ .Forks }} |
 {{- end }}
-
-{{ end -}}
-## Primary languages
-
-{{ if .Languages -}}
-| Language | Repositories |
-|---|---:|
-{{- range .Languages }}
-| {{ .Name }} | {{ .Count }} |
-{{- end }}
-{{- else -}}
-_No languages detected._
+{{- with .InventoryTotal }}
+| **{{ .Name }}** | **{{ .Active }}** | **{{ .Stale }}** | **{{ .Archived }}** | **{{ .Total }}** | **{{ .OwnPublic }}** | **{{ .Private }}** | **{{ .Forks }}** |
 {{- end }}
 
-## Top 20 most-starred repositories
+_Own public, private and forks count the repos not archived._
+{{ if .LanguagesLine }}
+**Languages:** {{ .LanguagesLine }}
+{{ end }}
+{{- if .StarsLine }}
+**Most stars:** {{ .StarsLine }}
+{{ end }}
+</details>
 
-{{ if .TopStars -}}
-| Org | Repository | Stars | Forks |
-|---|---|---:|---:|
-{{- range .TopStars }}
-| {{ .Org }} | {{ .Name }} | {{ .Stars }} | {{ .Forks }} |
-{{- end }}
-{{- else -}}
-_No repositories._
-{{- end }}
+<details>
+<summary>How to read this report</summary>
 
-## Status definitions
+- **Own public repo:** public and not a fork. These are what the program is about; private repos and forks appear in the inventory and the archive candidates only.
+- **Active:** pushed in the last 12 months. **Stale:** not. **Archived:** archived on GitHub, counted only.
+- **Security policy:** a `SECURITY.md` in the repo (root, `.github/` or `docs/`) or in the organization's public `.github` repo.
+- **Protected default branch:** a ruleset or a branch protection rule applies.
+- **Compliance checks green:** no failed check, no check that never ran, and a license check from the last 10 days.
+- **Owner:** from CODEOWNERS; otherwise the most frequent recent committer, marked "(committer)".
+- **To do** lists what someone has to decide or change. Empty means nothing to do.
 
-Each repository is classified into exactly one of the following statuses:
+Generated {{ .GeneratedAt }} by [oss-tooling](https://github.com/SchwarzDigits/oss-tooling).
 
-- **active** — Pushed within the last 12 months and not archived. Eligible for compliance workflow onboarding.
-- **stale** — No commits in the last 12 months and not archived. Triage decision needed: archive, revive, or keep as historical. See "Archive candidates" for triage hints.
-- **archived** — Repository marked as archived on GitHub. Read-only; excluded from active compliance programs. See the Open Source Policy for handling of historical findings.
-
-The "Likely owner" column uses these suffixes:
-
-- **(CO)** — Owner derived from the repository's CODEOWNERS file. Authoritative.
-- **(committer)** — Owner derived from the dominant author in the last 100 commits. May be historical if the repo is stale.
-- **(unowned)** — No CODEOWNERS file and no non-bot commits found in the last 200 commits.
+</details>

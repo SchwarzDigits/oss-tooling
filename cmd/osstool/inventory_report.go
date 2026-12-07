@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -15,6 +16,7 @@ type reportFlags struct {
 	output     string
 	diffFrom   string
 	configPath string
+	archiveURL string
 }
 
 func newInventoryReportCmd() *cobra.Command {
@@ -24,7 +26,7 @@ func newInventoryReportCmd() *cobra.Command {
 		Short: "Generate a Markdown summary from previously collected per-org JSON files",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg := config.LoadInventoryOrEmpty(f.configPath, slog.Default())
-			opts := inventory.ReportOptions{DiffFrom: f.diffFrom, Keep: cfg.Keep}
+			opts := inventory.ReportOptions{DiffFrom: f.diffFrom, Keep: cfg.Keep, ArchiveURL: strings.TrimRight(f.archiveURL, "/")}
 			if err := inventory.GenerateReport(f.input, f.output, opts); err != nil {
 				return err
 			}
@@ -36,8 +38,10 @@ func newInventoryReportCmd() *cobra.Command {
 	cmd.Flags().StringVar(&f.input, "input", "./output/latest", "directory containing per-org JSON files")
 	cmd.Flags().StringVar(&f.output, "output", "./output/summary.md", "path to write the Markdown report")
 	cmd.Flags().StringVar(&f.diffFrom, "diff-from", "",
-		"optional: previous snapshot (file or directory) to diff against — adds a 'Changes since previous snapshot' section")
+		"optional: previous snapshot (file or directory) to diff against — adds what changed since then")
 	cmd.Flags().StringVar(&f.configPath, "config", "config/inventory.yml",
 		"path to inventory YAML config (keep list); missing file is logged and ignored")
+	cmd.Flags().StringVar(&f.archiveURL, "archive-url", "",
+		"optional: web address of the published reports and snapshots, e.g. https://github.com/SchwarzDigits/oss-inventory/blob/main — adds links to the previous report and the data")
 	return cmd
 }

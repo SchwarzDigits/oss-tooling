@@ -80,7 +80,10 @@ jobs:
           else
             echo "No earlier snapshot, the report has no diff."
           fi
-          ./bin/osstool inventory report --input ./output/latest --output ./output/summary.md "${args[@]}"
+          ./bin/osstool inventory report --input ./output/latest --output ./output/summary.md \
+            --archive-url https://github.com/SchwarzDigits/oss-inventory/blob/main "${args[@]}"
+          # Not in the step summary: this repository is public, and so is the
+          # run's page, but the report names private repositories.
 
       - name: Open, update or close the compliance alert issue
         # Keeps exactly one open issue in oss-inventory that lists every repo
@@ -157,6 +160,8 @@ jobs:
           # Copy generated report with date stamp
           DATE=$(date -u +%Y-%m-%d)
           cp output/summary.md "oss-inventory/reports/${DATE}-summary.md"
+          # A fixed address for the newest report.
+          cp output/summary.md oss-inventory/reports/latest.md
 
           # Keep every snapshot and report of the last 30 days and, from
           # before, the first of each month. The git history keeps the rest.
