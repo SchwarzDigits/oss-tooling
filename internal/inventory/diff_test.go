@@ -26,18 +26,18 @@ func TestComputeDiff_AddedAndFieldChanges(t *testing.T) {
 	to := []Repository{
 		{
 			FullName:               "Org/alpha",
-			LicenseSPDXID:          "Apache-2.0",   // license added
-			UsesComplianceWorkflow: true,           // compliance added
+			LicenseSPDXID:          "Apache-2.0", // license added
+			UsesComplianceWorkflow: true,         // compliance added
 			IsArchived:             false,
 		},
 		{
 			FullName:               "Org/beta",
 			LicenseSPDXID:          "MIT",
 			UsesComplianceWorkflow: true,
-			IsArchived:             true,           // archive flip
+			IsArchived:             true, // archive flip
 		},
 		{
-			FullName:               "Org/gamma",   // added repo
+			FullName:               "Org/gamma", // added repo
 			LicenseSPDXID:          "MIT",
 			UsesComplianceWorkflow: false,
 		},
@@ -48,7 +48,7 @@ func TestComputeDiff_AddedAndFieldChanges(t *testing.T) {
 		time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC),
 	)
 
-	if got := d.Added; len(got) != 1 || got[0] != "Org/gamma" {
+	if got := d.Added; len(got) != 1 || got[0].FullName != "Org/gamma" {
 		t.Errorf("Added = %v, want [Org/gamma]", got)
 	}
 	if len(d.Removed) != 0 {
@@ -178,5 +178,37 @@ func TestComputeDiff_NilComplianceChecksSkipsPerCheckFlips(t *testing.T) {
 	d := ComputeDiff(from, to, time.Time{}, time.Time{})
 	if len(d.SecretsVulnFlippedToFailure)+len(d.LicenseFlippedToFailure) != 0 {
 		t.Errorf("expected no per-check flips when one side is nil, got %+v", d)
+	}
+}
+
+func TestComputeDiff_NewlyPublic(t *testing.T) {
+	t.Parallel()
+
+	from := []Repository{
+		{FullName: "Org/opened", Visibility: "private"},
+		{FullName: "Org/closed", Visibility: "public"},
+		{FullName: "Org/same", Visibility: "public"},
+	}
+	to := []Repository{
+		{FullName: "Org/opened", Visibility: "public"},
+		{FullName: "Org/closed", Visibility: "private"},
+		{FullName: "Org/same", Visibility: "public"},
+		{FullName: "Org/new-public", Visibility: "public"},
+		{FullName: "Org/new-private", Visibility: "private"},
+		{FullName: "Org/old-archived", Visibility: "public", IsArchived: true},
+	}
+	d := ComputeDiff(from, to, time.Time{}, time.Time{})
+
+	if got := strings.Join(d.NewlyPublic(), ","); got != "Org/new-public,Org/opened" {
+		t.Errorf("NewlyPublic = %q", got)
+	}
+	if len(d.VisibilityChanged) != 2 {
+		t.Errorf("VisibilityChanged = %v, want 2 entries", d.VisibilityChanged)
+	}
+	md := RenderDiffMarkdown(d)
+	for _, want := range []string{"### Became public\n- Org/new-public\n- Org/opened\n", "- Org/closed (public -> private)", "- Org/new-private (private)", "- Org/old-archived (public, archived)"} {
+		if !strings.Contains(md, want) {
+			t.Errorf("rendered diff lacks %q:\n%s", want, md)
+		}
 	}
 }

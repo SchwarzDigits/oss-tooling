@@ -26,8 +26,13 @@ type Diff struct {
 	FromDate time.Time
 	ToDate   time.Time
 
-	Added   []string
+	// Added carries the visibility of each new repository as its note,
+	// with ", archived" appended for archived ones.
+	Added   []DiffEntry
 	Removed []string
+
+	// VisibilityChanged notes "<from> -> <to>", e.g. "private -> public".
+	VisibilityChanged []DiffEntry
 
 	LicenseAdded   []DiffEntry
 	LicenseRemoved []DiffEntry
@@ -50,7 +55,7 @@ type Diff struct {
 
 // IsEmpty reports whether the diff contains no changes at all.
 func (d Diff) IsEmpty() bool {
-	return len(d.Added) == 0 && len(d.Removed) == 0 &&
+	return len(d.Added) == 0 && len(d.Removed) == 0 && len(d.VisibilityChanged) == 0 &&
 		len(d.LicenseAdded) == 0 && len(d.LicenseRemoved) == 0 && len(d.LicenseChanged) == 0 &&
 		len(d.ComplianceAdded) == 0 && len(d.ComplianceRemoved) == 0 &&
 		len(d.Archived) == 0 && len(d.Unarchived) == 0 &&
@@ -121,9 +126,13 @@ func ComputeDiff(fromRepos, toRepos []Repository, fromDate, toDate time.Time) Di
 	fromIdx := indexByFullName(fromRepos)
 	toIdx := indexByFullName(toRepos)
 
-	for name := range toIdx {
+	for name, to := range toIdx {
 		if _, ok := fromIdx[name]; !ok {
-			d.Added = append(d.Added, name)
+			note := to.Visibility
+			if to.IsArchived {
+				note += ", archived"
+			}
+			d.Added = append(d.Added, DiffEntry{FullName: name, Note: note})
 		}
 	}
 	for name := range fromIdx {
@@ -136,6 +145,13 @@ func ComputeDiff(fromRepos, toRepos []Repository, fromDate, toDate time.Time) Di
 		from, ok := fromIdx[name]
 		if !ok {
 			continue
+		}
+
+		if from.Visibility != to.Visibility {
+			d.VisibilityChanged = append(d.VisibilityChanged, DiffEntry{
+				FullName: name,
+				Note:     fmt.Sprintf("%s -> %s", from.Visibility, to.Visibility),
+			})
 		}
 
 		switch {
@@ -190,6 +206,27 @@ func ComputeDiff(fromRepos, toRepos []Repository, fromDate, toDate time.Time) Di
 	return d
 }
 
+// NewlyPublic returns the repositories that are public now and were not in
+// the older snapshot: added as public, or made public. These need a look
+// first, as nobody has reviewed what they publish. Archived repositories
+// are left out: they appear when they are first collected, not because
+// someone published them.
+func (d Diff) NewlyPublic() []string {
+	var out []string
+	for _, e := range d.Added {
+		if e.Note == "public" {
+			out = append(out, e.FullName)
+		}
+	}
+	for _, e := range d.VisibilityChanged {
+		if strings.HasSuffix(e.Note, "-> public") {
+			out = append(out, e.FullName)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // recordCheckFlip appends name to the appropriate "flipped" slice when a
 // check transitioned between success and failure. Other transitions
 // (no_run -> success, in_progress -> success, etc.) are intentionally not
@@ -225,7 +262,8 @@ func indexByFullName(repos []Repository) map[string]Repository {
 }
 
 func sortDiff(d *Diff) {
-	sort.Strings(d.Added)
+	sortEntries(d.Added)
+	sortEntries(d.VisibilityChanged)
 	sort.Strings(d.Removed)
 	sort.Strings(d.ComplianceAdded)
 	sort.Strings(d.ComplianceRemoved)
@@ -258,8 +296,10 @@ func RenderDiffMarkdown(d Diff) string {
 		return b.String()
 	}
 
-	writeBullets(&b, "Repositories added", d.Added)
+	writeBullets(&b, "Became public", d.NewlyPublic())
+	writeEntries(&b, "Repositories added", d.Added)
 	writeBullets(&b, "Repositories removed", d.Removed)
+	writeEntries(&b, "Visibility changed", d.VisibilityChanged)
 	writeEntries(&b, "License added", d.LicenseAdded)
 	writeEntries(&b, "License removed", d.LicenseRemoved)
 	writeEntries(&b, "License changed", d.LicenseChanged)

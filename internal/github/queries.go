@@ -87,6 +87,25 @@ type OrgRepoNode struct {
 		} `graphql:"... on Tree"`
 	} `graphql:"rootTree: object(expression: \"HEAD:\")"`
 
+	// GitHub also looks for community health files in .github/ and docs/.
+	DotGithubTree struct {
+		Tree struct {
+			Entries []struct {
+				Name string
+				Type string
+			}
+		} `graphql:"... on Tree"`
+	} `graphql:"dotGithubTree: object(expression: \"HEAD:.github\")"`
+
+	DocsTree struct {
+		Tree struct {
+			Entries []struct {
+				Name string
+				Type string
+			}
+		} `graphql:"... on Tree"`
+	} `graphql:"docsTree: object(expression: \"HEAD:docs\")"`
+
 	Workflows struct {
 		Tree struct {
 			Entries []struct {
@@ -103,7 +122,9 @@ type OrgRepoNode struct {
 }
 
 // orgReposQuery is the paginated GraphQL query used by ListOrgRepos. It
-// fetches up to pageSize non-archived, non-locked repositories per page.
+// fetches up to pageSize non-locked repositories per page, archived ones
+// included: the report counts them, and the diff needs them to tell an
+// archived repository from a deleted one.
 type orgReposQuery struct {
 	Organization struct {
 		Repositories struct {
@@ -112,7 +133,7 @@ type orgReposQuery struct {
 				EndCursor   githubv4.String
 			}
 			Nodes []OrgRepoNode
-		} `graphql:"repositories(first: $pageSize, after: $cursor, isArchived: false, isLocked: false, orderBy: {field: NAME, direction: ASC})"`
+		} `graphql:"repositories(first: $pageSize, after: $cursor, isLocked: false, orderBy: {field: NAME, direction: ASC})"`
 	} `graphql:"organization(login: $org)"`
 	RateLimit struct {
 		Remaining int
@@ -121,7 +142,7 @@ type orgReposQuery struct {
 	}
 }
 
-// ListOrgRepos paginates through every non-archived, non-locked repository
+// ListOrgRepos paginates through every non-locked repository, archived or not,
 // owned by org and returns the GraphQL nodes verbatim. Caller is responsible
 // for translating to the on-disk Repository struct.
 func (c *Clients) ListOrgRepos(ctx context.Context, org string, since30, since90, since365 githubv4.GitTimestamp) ([]OrgRepoNode, error) {

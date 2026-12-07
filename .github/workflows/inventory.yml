@@ -59,8 +59,28 @@ jobs:
             ./bin/osstool inventory run --output ./output
           fi
 
+      - name: Checkout oss-inventory
+        uses: actions/checkout@v4
+        with:
+          repository: SchwarzDigits/oss-inventory
+          token: ${{ secrets.OSS_TOOLING_TOKEN }}
+          path: oss-inventory
+
       - name: Generate report
-        run: ./bin/osstool inventory report --input ./output/latest --output ./output/summary.md
+        # Compares with the newest snapshot from an earlier day, so that the
+        # report lists what changed, above all repos that became public.
+        run: |
+          set -euo pipefail
+          today=$(date -u +%Y-%m-%d)
+          prev=$(ls oss-inventory/data | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' | sort | awk -v t="${today}" '$0 < t' | tail -n 1)
+          args=()
+          if [ -n "${prev}" ]; then
+            echo "Comparing with the snapshot of ${prev}."
+            args=(--diff-from "oss-inventory/data/${prev}")
+          else
+            echo "No earlier snapshot, the report has no diff."
+          fi
+          ./bin/osstool inventory report --input ./output/latest --output ./output/summary.md "${args[@]}"
 
       - name: Open, update or close the compliance alert issue
         # Keeps exactly one open issue in oss-inventory that lists every repo
@@ -126,13 +146,6 @@ jobs:
             echo "No findings, no open alert issue."
           fi
 
-      - name: Checkout oss-inventory
-        uses: actions/checkout@v4
-        with:
-          repository: SchwarzDigits/oss-inventory
-          token: ${{ secrets.OSS_TOOLING_TOKEN }}
-          path: oss-inventory
-
       - name: Sync inventory data
         run: |
           # Copy date-stamped data and latest snapshot
@@ -145,13 +158,28 @@ jobs:
           DATE=$(date -u +%Y-%m-%d)
           cp output/summary.md "oss-inventory/reports/${DATE}-summary.md"
 
+          # Keep every snapshot and report of the last 30 days and, from
+          # before, the first of each month. The git history keeps the rest.
+          cutoff=$(date -u -d '30 days ago' +%Y-%m-%d)
+          kept_months=" "
+          for day in $( { ls oss-inventory/data; ls oss-inventory/reports | sed -n 's/-summary\.md$//p'; } \
+                        | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' | sort -u); do
+            [[ "${day}" < "${cutoff}" ]] || continue
+            month=${day%-*}
+            if [[ "${kept_months}" == *" ${month} "* ]]; then
+              rm -rf "oss-inventory/data/${day}" "oss-inventory/reports/${day}-summary.md"
+            else
+              kept_months+="${month} "
+            fi
+          done
+
       - name: Commit and push to oss-inventory
         working-directory: oss-inventory
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git add .
+          git add --all .
 
           if git diff --staged --quiet; then
             echo "No changes to commit."

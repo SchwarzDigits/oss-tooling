@@ -46,6 +46,10 @@ type Repository struct {
 	HasSecurity      bool `json:"has_security"`
 	HasContributing  bool `json:"has_contributing"`
 	HasCodeOfConduct bool `json:"has_code_of_conduct"`
+	// CommunityFilesFromOrg lists the community health files above that
+	// the repository has no copy of and inherits from the organization's
+	// .github repository: "SECURITY", "CONTRIBUTING", "CODE_OF_CONDUCT".
+	CommunityFilesFromOrg []string `json:"community_files_from_org,omitempty"`
 
 	HasGithubWorkflows     bool     `json:"has_github_workflows"`
 	WorkflowFiles          []string `json:"workflow_files"`
@@ -59,7 +63,10 @@ type Repository struct {
 	// caller workflow anything.
 	ComplianceWorkflowFile string `json:"compliance_workflow_file,omitempty"`
 
-	DefaultBranchProtected bool   `json:"default_branch_protected"`
+	DefaultBranchProtected bool `json:"default_branch_protected"`
+	// BranchProtectionSource says what protects the default branch:
+	// "ruleset" or "branch_rule". Empty when nothing does.
+	BranchProtectionSource string `json:"branch_protection_source,omitempty"`
 	BranchProtectionError  string `json:"branch_protection_error,omitempty"`
 
 	CommitsLast30d  int `json:"commits_last_30d"`

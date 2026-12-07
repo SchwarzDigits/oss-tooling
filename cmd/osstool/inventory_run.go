@@ -29,8 +29,9 @@ func newInventoryRunCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "run",
 		Short: "Collect repository metadata for one or more GitHub organizations",
-		Long: `Enumerate non-archived repositories in the given organizations,
-collect compliance metadata, and write per-org JSON files to the output directory.
+		Long: `Enumerate the repositories in the given organizations, archived ones
+included, collect compliance metadata for the ones not archived, and write
+per-org JSON files to the output directory.
 
 Orgs are read from --orgs (CLI), or, if that flag is empty, from the
 "orgs" key of the YAML config at --config (default config/inventory.yml).

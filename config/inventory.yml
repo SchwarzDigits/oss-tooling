@@ -25,3 +25,10 @@ excludes:
   - SchwarzDigits/oss-compliance      # the central workflow definition itself
   - SchwarzDigits/oss-inventory       # data-only repo, no code
   - SchwarzDigits/cla-signatures      # data-only repo, no software
+
+# Stale repos that stay unarchived on purpose, with the reason.
+#
+# The report lists them under "Kept on purpose" instead of among the
+# archive candidates. Form: "<org>/<repo>": <reason>
+keep:
+  SchwarzIT/geofeeds: Geofeed data registered in the RIPE database, updated 1–4 times a year.

@@ -8,21 +8,27 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
 
-// Inventory is the parsed shape of config/inventory.yml. Both fields are
+// Inventory is the parsed shape of config/inventory.yml. All fields are
 // optional: an empty Orgs list means "no default — caller must supply orgs
-// via CLI flag", and a nil Excludes excludes nothing.
+// via CLI flag", a nil Excludes excludes nothing, and an empty Keep keeps
+// every stale repository in the archive candidates.
 type Inventory struct {
 	Orgs     []string
 	Excludes *Excludes
+	// Keep maps "<org>/<repo>" to the reason it stays unarchived although
+	// it is stale. The report lists these apart from the archive candidates.
+	Keep map[string]string
 }
 
 type inventoryFile struct {
-	Orgs     []string `yaml:"orgs"`
-	Excludes []string `yaml:"excludes"`
+	Orgs     []string          `yaml:"orgs"`
+	Excludes []string          `yaml:"excludes"`
+	Keep     map[string]string `yaml:"keep"`
 }
 
 // LoadInventory reads and parses an inventory YAML file. A missing file
@@ -37,9 +43,15 @@ func LoadInventory(path string) (*Inventory, error) {
 	if err := yaml.Unmarshal(body, &raw); err != nil {
 		return nil, fmt.Errorf("parse %q: %w", path, err)
 	}
+	for repo, reason := range raw.Keep {
+		if strings.Count(repo, "/") != 1 || strings.TrimSpace(reason) == "" {
+			return nil, fmt.Errorf("parse %q: keep entry %q needs the form <org>/<repo>: <reason>", path, repo)
+		}
+	}
 	return &Inventory{
 		Orgs:     raw.Orgs,
 		Excludes: NewExcludes(raw.Excludes),
+		Keep:     raw.Keep,
 	}, nil
 }
 

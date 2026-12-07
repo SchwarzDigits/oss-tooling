@@ -2,15 +2,18 @@
 
 _Generated {{ .GeneratedAt.Format "2006-01-02 15:04:05 UTC" }} from `{{ .InputDir }}`._
 
-**Status:**
-- Compliance workflow adoption: **{{ .StatusComplianceAdoption }}**{{ if .HasDiff }} — vs. previous: {{ .StatusComplianceDelta }}{{ end }}
+**Status** of own public repositories (public, not a fork; private repositories and forks appear in the tables only):
+- Compliance workflow adoption: **{{ .StatusComplianceAdoption }}**{{ if .StatusComplianceByOrg }} ({{ .StatusComplianceByOrg }}){{ end }}{{ if .HasDiff }} — vs. previous: {{ .StatusComplianceDelta }}{{ end }}
 - License compliance: **{{ .StatusLicense }}**{{ if .HasDiff }} — vs. previous: {{ .StatusLicenseDelta }}{{ end }}
+- Security policy: **{{ .StatusSecurityPolicy }}** (own file or the organization's default)
+- Default branch protected: **{{ .StatusBranchProtection }}** (ruleset or branch protection rule)
 - Latest secrets/vuln checks: **{{ .StatusSecretsVulnSummary }}**
 - Latest license checks: **{{ .StatusLicenseChecksSummary }}**
 {{- if .HasActiveCountDelta }}
-- Active repo count: **{{ .StatusActiveCount }}** ({{ .StatusActiveDelta }} since previous)
+- Active own public repos: **{{ .StatusActiveCount }}** ({{ .StatusActiveDelta }} since previous)
 {{- end }}
 {{- if .HasDiff }}
+- New public repos since previous snapshot (added or made public): **{{ .StatusNewlyPublicSincePrev }}**
 - New repos since previous snapshot: **{{ .StatusNewSincePrev }}**
 - Archived since previous snapshot: **{{ .StatusArchivedSincePrev }}**
 {{- end }}
@@ -22,12 +25,14 @@ _Generated {{ .GeneratedAt.Format "2006-01-02 15:04:05 UTC" }} from `{{ .InputDi
 
 ## Per-organization totals
 
-| Organization | Active | Stale | Archived | Total | With LICENSE | Compliance WF |
-|---|---:|---:|---:|---:|---:|---:|
+_All repositories, private ones and forks included. "Own public" counts the public, unarchived repositories that are not forks._
+
+| Organization | Active | Stale | Archived | Total | Own public | With LICENSE | Compliance WF |
+|---|---:|---:|---:|---:|---:|---:|---:|
 {{- range .Orgs }}
-| {{ .Name }} | {{ .Active }} | {{ .Stale }} | {{ .Archived }} | {{ .Total }} | {{ .WithLicense }} | {{ .UsesCompliance }} |
+| {{ .Name }} | {{ .Active }} | {{ .Stale }} | {{ .Archived }} | {{ .Total }} | {{ .OwnPublic }} | {{ .WithLicense }} | {{ .UsesCompliance }} |
 {{- end }}
-| **All** | **{{ .Totals.Active }}** | **{{ .Totals.Stale }}** | **{{ .Totals.Archived }}** | **{{ .Totals.Total }}** | **{{ .Totals.WithLicense }}** | **{{ .Totals.UsesCompliance }}** |
+| **All** | **{{ .Totals.Active }}** | **{{ .Totals.Stale }}** | **{{ .Totals.Archived }}** | **{{ .Totals.Total }}** | **{{ .Totals.OwnPublic }}** | **{{ .Totals.WithLicense }}** | **{{ .Totals.UsesCompliance }}** |
 
 ## Compliance status
 
@@ -75,7 +80,7 @@ _None._
 
 ## Archive candidates
 
-_Stale repos and triage hints to support archive/keep decisions. "Archive recommended" for low-engagement repos older than 24 months; "Possibly still active" for the 12-24 month range; "Decision needed" for popular repos; "Fork" if forked from upstream._
+_Stale repos, private ones included, and triage hints to support archive/keep decisions. Repos kept on purpose are listed below instead. "Archive recommended" for low-engagement repos older than 24 months; "Possibly still active" for the 12-24 month range; "Decision needed" for popular repos; "Fork" if forked from upstream._
 
 {{ if .ArchiveCandidates -}}
 | Org | Repository | Stars | Forks | Last push | Hint |
@@ -87,6 +92,18 @@ _Stale repos and triage hints to support archive/keep decisions. "Archive recomm
 _None._
 {{- end }}
 
+{{ if .Kept -}}
+### Kept on purpose
+
+_Stale repos listed under `keep` in `config/inventory.yml`._
+
+| Org | Repository | Last push | Reason |
+|---|---|---|---|
+{{- range .Kept }}
+| {{ .Org }} | [{{ .Name }}]({{ .URL }}) | {{ .PushedAt.Format "2006-01-02" }} | {{ .Reason }} |
+{{- end }}
+
+{{ end -}}
 ## Primary languages
 
 {{ if .Languages -}}
