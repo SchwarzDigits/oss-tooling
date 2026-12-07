@@ -26,8 +26,15 @@ type Diff struct {
 	FromDate time.Time
 	ToDate   time.Time
 
+	// NewOrgs are organizations with repositories now but none in the
+	// older snapshot, i.e. newly tracked; the note gives the number of
+	// repositories. DroppedOrgs had repositories then and have none now.
+	// Their repositories are not listed as added or removed.
+	NewOrgs     []DiffEntry
+	DroppedOrgs []DiffEntry
+
 	// Added carries the visibility of each new repository as its note,
-	// with ", archived" appended for archived ones.
+	// with ", fork" and ", archived" appended for forks and archived ones.
 	Added   []DiffEntry
 	Removed []string
 
@@ -55,7 +62,8 @@ type Diff struct {
 
 // IsEmpty reports whether the diff contains no changes at all.
 func (d Diff) IsEmpty() bool {
-	return len(d.Added) == 0 && len(d.Removed) == 0 && len(d.VisibilityChanged) == 0 &&
+	return len(d.NewOrgs) == 0 && len(d.DroppedOrgs) == 0 &&
+		len(d.Added) == 0 && len(d.Removed) == 0 && len(d.VisibilityChanged) == 0 &&
 		len(d.LicenseAdded) == 0 && len(d.LicenseRemoved) == 0 && len(d.LicenseChanged) == 0 &&
 		len(d.ComplianceAdded) == 0 && len(d.ComplianceRemoved) == 0 &&
 		len(d.Archived) == 0 && len(d.Unarchived) == 0 &&
@@ -126,9 +134,24 @@ func ComputeDiff(fromRepos, toRepos []Repository, fromDate, toDate time.Time) Di
 	fromIdx := indexByFullName(fromRepos)
 	toIdx := indexByFullName(toRepos)
 
+	fromOrgs, toOrgs := countByOrg(fromRepos), countByOrg(toRepos)
+	for org, n := range toOrgs {
+		if fromOrgs[org] == 0 {
+			d.NewOrgs = append(d.NewOrgs, DiffEntry{FullName: org, Note: plural(n, "repo", "repos")})
+		}
+	}
+	for org, n := range fromOrgs {
+		if toOrgs[org] == 0 {
+			d.DroppedOrgs = append(d.DroppedOrgs, DiffEntry{FullName: org, Note: plural(n, "repo", "repos")})
+		}
+	}
+
 	for name, to := range toIdx {
-		if _, ok := fromIdx[name]; !ok {
+		if _, ok := fromIdx[name]; !ok && fromOrgs[orgOf(name)] > 0 {
 			note := to.Visibility
+			if to.IsFork {
+				note += ", fork"
+			}
 			if to.IsArchived {
 				note += ", archived"
 			}
@@ -136,7 +159,7 @@ func ComputeDiff(fromRepos, toRepos []Repository, fromDate, toDate time.Time) Di
 		}
 	}
 	for name := range fromIdx {
-		if _, ok := toIdx[name]; !ok {
+		if _, ok := toIdx[name]; !ok && toOrgs[orgOf(name)] > 0 {
 			d.Removed = append(d.Removed, name)
 		}
 	}
@@ -210,7 +233,8 @@ func ComputeDiff(fromRepos, toRepos []Repository, fromDate, toDate time.Time) Di
 // the older snapshot: added as public, or made public. These need a look
 // first, as nobody has reviewed what they publish. Archived repositories
 // are left out: they appear when they are first collected, not because
-// someone published them.
+// someone published them. So are forks: a fork of a public repository is
+// public by necessity and publishes nothing new.
 func (d Diff) NewlyPublic() []string {
 	var out []string
 	for _, e := range d.Added {
@@ -262,6 +286,8 @@ func indexByFullName(repos []Repository) map[string]Repository {
 }
 
 func sortDiff(d *Diff) {
+	sortEntries(d.NewOrgs)
+	sortEntries(d.DroppedOrgs)
 	sortEntries(d.Added)
 	sortEntries(d.VisibilityChanged)
 	sort.Strings(d.Removed)
@@ -280,6 +306,20 @@ func sortDiff(d *Diff) {
 	sortEntries(d.LicenseChanged)
 }
 
+// orgOf returns the organization part of "<org>/<repo>".
+func orgOf(fullName string) string {
+	org, _, _ := strings.Cut(fullName, "/")
+	return org
+}
+
+func countByOrg(repos []Repository) map[string]int {
+	out := map[string]int{}
+	for _, r := range repos {
+		out[orgOf(r.FullName)]++
+	}
+	return out
+}
+
 func sortEntries(es []DiffEntry) {
 	sort.Slice(es, func(i, j int) bool { return es[i].FullName < es[j].FullName })
 }
@@ -296,6 +336,8 @@ func RenderDiffMarkdown(d Diff) string {
 		return b.String()
 	}
 
+	writeEntries(&b, "Organizations now tracked", d.NewOrgs)
+	writeEntries(&b, "Organizations no longer tracked", d.DroppedOrgs)
 	writeBullets(&b, "Became public", d.NewlyPublic())
 	writeEntries(&b, "Repositories added", d.Added)
 	writeBullets(&b, "Repositories removed", d.Removed)

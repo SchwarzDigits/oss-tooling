@@ -259,6 +259,18 @@ func TestGenerateReport_WithDiffFrom(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(prevDir, "SchwarzDigits.json"), body, 0o644); err != nil {
 		t.Fatalf("seed prev: %v", err)
 	}
+	prevIT := OrgInventory{
+		Org: "SchwarzIT", CollectedAt: prev.CollectedAt, SchemaVersion: 1,
+		Repositories: []Repository{{
+			Org: "SchwarzIT", Name: "platform-cli", FullName: "SchwarzIT/platform-cli",
+			Visibility: "private", URL: "https://github.com/SchwarzIT/platform-cli",
+			PushedAt: prev.CollectedAt, CollectedAt: prev.CollectedAt,
+		}},
+	}
+	body, _ = json.MarshalIndent(prevIT, "", "  ")
+	if err := os.WriteFile(filepath.Join(prevDir, "SchwarzIT.json"), body, 0o644); err != nil {
+		t.Fatalf("seed prev: %v", err)
+	}
 
 	out := filepath.Join(t.TempDir(), "summary.md")
 	opts := ReportOptions{DiffFrom: prevDir, ArchiveURL: "https://example.org/archive"}
@@ -270,13 +282,44 @@ func TestGenerateReport_WithDiffFrom(t *testing.T) {
 		t.Fatalf("read output: %v", err)
 	}
 	s := string(got)
-	// Everything but oss-tooling is new and public: it needs a look.
-	mustContain(t, s, "> **7 things to do** · 6 new public repos · 2 of 3 compliance checks need attention\\\n"+
+	// Everything but oss-tooling is new and public, or was made public:
+	// it needs a look. The new fork is no news.
+	mustContain(t, s, "> **7 things to do** · 5 new public repos · 2 of 3 compliance checks need attention\\\n"+
 		"> Compared with 1 Apr 2026 · [previous report](https://example.org/archive/reports/2026-04-01-summary.md) · [data](https://example.org/archive/data/2026-05-01)\n")
-	mustContain(t, s, "2. 🆕 **6 repos became public**")
-	mustContain(t, s, "## Since 1 Apr\n\n- 🆕 **6 new public repos:** ancient-stuff, compliance-but-no-security,")
+	mustContain(t, s, "2. 🆕 **5 repos became public**")
+	mustContain(t, s, "## Since 1 Apr\n\n- 🆕 **5 new public repos:** ancient-stuff, compliance-but-no-security,")
+	mustContain(t, s, "- 🍴 New forks: fork-of-something\n")
+	if strings.Contains(s, "Now tracked") {
+		t.Errorf("no organization is new")
+	}
 	mustContain(t, s, "- ➕ Joined the compliance workflow: oss-tooling\n")
 	mustContain(t, s, "<summary>All changes</summary>\n\n### Became public\n")
+}
+
+func TestGenerateReport_NewOrgIsNoNews(t *testing.T) {
+	t.Parallel()
+
+	prevDir := t.TempDir()
+	prev := OrgInventory{
+		Org: "SchwarzDigits", CollectedAt: time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC), SchemaVersion: 1,
+		Repositories: []Repository{{
+			Org: "SchwarzDigits", Name: "oss-tooling", FullName: "SchwarzDigits/oss-tooling",
+			Visibility: "public", URL: "https://github.com/SchwarzDigits/oss-tooling",
+		}},
+	}
+	body, _ := json.Marshal(prev)
+	if err := os.WriteFile(filepath.Join(prevDir, "SchwarzDigits.json"), body, 0o644); err != nil {
+		t.Fatalf("seed prev: %v", err)
+	}
+	out := filepath.Join(t.TempDir(), "summary.md")
+	if err := GenerateReport("testdata", out, ReportOptions{DiffFrom: prevDir}); err != nil {
+		t.Fatalf("GenerateReport: %v", err)
+	}
+	b, _ := os.ReadFile(out)
+	s := string(b)
+	// SchwarzIT was not tracked on 1 Apr: its repos are not news.
+	mustContain(t, s, "- 🏢 **Now tracked:** SchwarzIT (3 repos, not counted as new below)\n- 🆕 **3 new public repos:** ancient-stuff, compliance-but-no-security, lonely-repo\n")
+	mustContain(t, s, "### Organizations now tracked\n- SchwarzIT (3 repos)\n")
 }
 
 func TestGenerateReport_KeepAndArchived(t *testing.T) {
