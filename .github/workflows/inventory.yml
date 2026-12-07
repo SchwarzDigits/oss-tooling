@@ -21,8 +21,22 @@ jobs:
     name: Run inventory and publish to oss-inventory
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      # Needed by the keepalive step to re-enable this workflow.
+      actions: write
 
     steps:
+      - name: Keep the nightly schedule alive
+        # GitHub disables scheduled workflows in public repositories after
+        # 60 days without repository activity. This repo rarely gets
+        # commits, and if the inventory stops, the compliance alert stops
+        # with it, silently. Re-enabling the (already enabled) workflow via
+        # the API resets that inactivity timer without dummy commits.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/inventory.yml/enable"
+
       - name: Checkout oss-tooling
         uses: actions/checkout@v4
 
