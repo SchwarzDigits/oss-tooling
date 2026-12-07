@@ -16,125 +16,76 @@ func TestGenerateReport_FromFixtures(t *testing.T) {
 	if err := GenerateReport("testdata", out, ReportOptions{}); err != nil {
 		t.Fatalf("GenerateReport: %v", err)
 	}
-
 	body, err := os.ReadFile(out)
 	if err != nil {
 		t.Fatalf("read output: %v", err)
 	}
 	got := string(body)
 
-	mustContain(t, got, "# OSS Inventory Report")
-	mustContain(t, got, "**Status** of own public repositories")
-	mustContain(t, got, "## Per-organization totals")
-	mustContain(t, got, "## Compliance status")
-	mustContain(t, got, "## Action: Public repos missing a LICENSE")
-	mustContain(t, got, "## Compliance: Migration Priority")
-	mustContain(t, got, "## Archive candidates")
-	mustContain(t, got, "## Primary languages")
-	mustContain(t, got, "## Top 20 most-starred repositories")
-	mustContain(t, got, "## Status definitions")
+	// The title and the one-line summary carry the snapshot's date, not
+	// the wall clock, and the whole situation.
+	mustContain(t, got, "# OSS inventory · 1 May 2026\n")
+	mustContain(t, got, "> **6 things to do** · 2 of 3 compliance checks need attention\n")
 
-	// Old sections that the merge replaced must be gone.
-	mustNotContain(t, got, "## Migration backlog")
-	mustNotContain(t, got, "## Risk: top-starred")
+	// Sections in reading order.
+	order := []string{"## To do", "## Status", "## Compliance checks", "## Next to onboard", "## Archive candidates",
+		"<summary>Inventory: all repositories, languages, stars</summary>", "<summary>How to read this report</summary>"}
+	last := -1
+	for _, h := range order {
+		i := strings.Index(got, h)
+		if i < 0 || i < last {
+			t.Errorf("section %q missing or out of order", h)
+		}
+		last = i
+	}
+	// Without --diff-from there are no changes to show.
+	mustNotContain(t, got, "## Since")
 
-	mustNotContain(t, got, "## Changes since previous snapshot")
-
-	// Per-org table uses the unified Active/Stale/Archived columns.
-	mustContain(t, got, "| Active | Stale | Archived | Total | Own public | With LICENSE | Compliance WF |")
-
-	// Status header percentages use active own public repos as the
-	// denominator and the license bullet adds the stale ones.
-	mustContain(t, got, "active own public repos (")
-	mustContain(t, got, "— including stale:")
-	mustContain(t, got, "Security policy:")
-	mustContain(t, got, "Default branch protected:")
-
-	// Methodology hints. Migration Priority and Archive use the shortened
-	// versions that defer to the Status definitions footer.
-	mustContain(t, got, "_Sorted by last push descending. Recently active repos appear first")
-	mustContain(t, got, "Status is \"active\" or \"stale\"")
-	mustContain(t, got, "_Stale repos, private ones included, and triage hints to support archive/keep decisions.")
-
-	// Specific fixtures appear in their expected sections.
-	mustContain(t, got, "lonely-repo")   // public, no license -> Action section
-	mustContain(t, got, "ancient-stuff") // stale -> Archive candidates
-	mustContain(t, got, "platform-cli")  // active no-compliance -> Migration Priority
-	mustContain(t, got, "oss-tooling")   // Compliance status row
-
-	// Per-org totals row should reflect the fixture counts.
-	mustContain(t, got, "| SchwarzDigits |")
-	mustContain(t, got, "| SchwarzIT |")
-	mustContain(t, got, "| **All** |")
-
-	// Compliance status table is per-check: each row has a Secrets/Vuln
-	// cell and a License (ORT) cell. Each non-no_run cell links to the
-	// run in which that check executed.
-	mustContain(t, got, "| Repository | Secrets/Vuln | License (ORT) |")
-	mustContain(t, got, "| SchwarzDigits/compliance-but-no-security |")
-	mustContain(t, got, "https://github.com/SchwarzDigits/oss-tooling/actions/runs/100")
-	mustContain(t, got, "https://github.com/SchwarzDigits/compliance-but-no-security/actions/runs/55")
-
-	// The compliance-but-no-security row is the natrium failure case:
-	// secrets/vuln green and license red on the same row. Walking the
-	// rendered row text confirms both signals make it through.
-	cbnsRow := sliceBetween(got, "| SchwarzDigits/compliance-but-no-security |", "\n")
-	if !strings.Contains(cbnsRow, "✅") || !strings.Contains(cbnsRow, "❌") {
-		t.Errorf("compliance-but-no-security row should show green secrets/vuln and red license, got: %q", cbnsRow)
+	// To do: most urgent first, each with a next step.
+	todo := sliceBetween(got, "## To do", "## Status")
+	for _, want := range []string{
+		"1. ❌ **2 repos with compliance checks that need attention**\\\n   [compliance-but-no-security](https://github.com/SchwarzDigits/compliance-but-no-security) (license failed), [newly-onboarded](https://github.com/SchwarzIT/newly-onboarded) (license never ran)\\\n   → Open the run",
+		"2. ⚖️ **1 public repo without a LICENSE**",
+		"3. 🔓 **2 repos without a protected default branch (SchwarzDigits)**",
+		"4. 📄 **2 repos without a security policy (SchwarzDigits)**",
+		"5. 🗄️ **Archive: 1 stale repo**\\\n   [ancient-stuff]",
+		"6. 🗄️ **Still needed? 1 stale repo**\\\n   [fork-of-something]",
+	} {
+		if !strings.Contains(todo, want) {
+			t.Errorf("To do lacks %q:\n%s", want, todo)
+		}
 	}
 
-	// no_run is rendered as "– never" — distinct from "❌ failure". The
-	// SchwarzIT/newly-onboarded fixture exercises this case.
-	mustContain(t, got, "– never")
-	mustContain(t, got, "SchwarzIT/newly-onboarded")
+	// Status: one column per organization, traffic lights per cell.
+	mustContain(t, got, "| | SchwarzDigits | SchwarzIT | All |")
+	mustContain(t, got, "| Compliance workflow | 🟡 2 / 3 | 🟡 1 / 2 | 3 / 5 |")
+	mustContain(t, got, "| Compliance checks green | 🟡 1 / 2 | 🔴 0 / 1 | 1 / 3 |")
 
-	// New status-header bullets surface the per-check rollups.
-	mustContain(t, got, "Latest secrets/vuln checks:")
-	mustContain(t, got, "Latest license checks:")
-	mustContain(t, got, "Compliance workflow adoption:")
-	// Old "Failing compliance runs" bullet is gone.
-	mustNotContain(t, got, "Failing compliance runs:")
+	// Checks need attention, so the table is open, problems first.
+	mustContain(t, got, "❌ **2 of 3 repos need attention.**")
+	mustContain(t, got, "<details open>\n<summary>Per repo</summary>")
+	checks := sliceBetween(got, "<summary>Per repo</summary>", "</details>")
+	if strings.Index(checks, "newly-onboarded") > strings.Index(checks, "oss-tooling") ||
+		strings.Index(checks, "compliance-but-no-security") > strings.Index(checks, "oss-tooling") {
+		t.Errorf("repos needing attention should come first:\n%s", checks)
+	}
+	mustContain(t, got, "| [compliance-but-no-security](https://github.com/SchwarzDigits/compliance-but-no-security) | [✅ 36 h](https://github.com/SchwarzDigits/compliance-but-no-security/actions/runs/56) | [❌ 8 d](https://github.com/SchwarzDigits/compliance-but-no-security/actions/runs/55) |")
 
-	// Owner labels render with their (short) source suffix; both
-	// CODEOWNERS-sourced and committer-sourced rows appear in the fixtures.
-	mustContain(t, got, "(committer)")
-	mustContain(t, got, "(CO)")
-	// The old long suffixes must not leak through.
-	mustNotContain(t, got, "(recent committer)")
-	mustNotContain(t, got, "(CODEOWNERS)")
+	// Next to onboard: most stars first, owners without the CO suffix,
+	// committers marked; the fork is left out and said so.
+	onboard := sliceBetween(got, "## Next to onboard", "## Archive candidates")
+	if !strings.Contains(onboard, "| [SchwarzIT/platform-cli](https://github.com/SchwarzIT/platform-cli) | 88 | @platform-cli-team |") ||
+		!strings.Contains(onboard, "@bob (committer)") || strings.Contains(onboard, "fork-of-something") {
+		t.Errorf("unexpected onboarding section:\n%s", onboard)
+	}
+	mustContain(t, onboard, "Not listed: 1 fork (out of scope)")
 
-	// Section ordering after the merge: Compliance < Action < Migration
-	// Priority < Archive candidates.
-	complianceIdx := strings.Index(got, "## Compliance status")
-	actionIdx := strings.Index(got, "## Action: Public repos missing a LICENSE")
-	migrationIdx := strings.Index(got, "## Compliance: Migration Priority")
-	archiveIdx := strings.Index(got, "## Archive candidates")
-	if !(complianceIdx < actionIdx && actionIdx < migrationIdx && migrationIdx < archiveIdx) {
-		t.Errorf("section ordering wrong: compliance=%d action=%d migration=%d archive=%d",
-			complianceIdx, actionIdx, migrationIdx, archiveIdx)
-	}
+	// Archive candidates: oldest first, with a suggestion.
+	mustContain(t, got, "| [SchwarzIT/fork-of-something](https://github.com/SchwarzIT/fork-of-something) | Jun 2021 | 0 | Fork: check whether upstream still matters |")
+	mustContain(t, got, "| [SchwarzDigits/ancient-stuff](https://github.com/SchwarzDigits/ancient-stuff) | Mar 2022 | 2 | Archive |")
 
-	// fork-of-something is stale + a fork — it should appear in archive
-	// candidates with the fork hint, not in the missing-license section.
-	licSection := sliceBetween(got, "## Action: Public repos missing a LICENSE", "## ")
-	if strings.Contains(licSection, "fork-of-something") {
-		t.Errorf("fork-of-something has a license but appears in missing-license section")
-	}
-	archiveSection := sliceBetween(got, "## Archive candidates", "## ")
-	if !strings.Contains(archiveSection, "Fork — check if upstream still relevant") {
-		t.Errorf("expected fork hint in archive candidates section, got:\n%s", archiveSection)
-	}
-
-	// Migration Priority should include active repos but not archived ones.
-	// platform-cli is active and lacks compliance workflow → expect it here
-	// with the active status label.
-	migrationSection := sliceBetween(got, "## Compliance: Migration Priority", "## ")
-	if !strings.Contains(migrationSection, "platform-cli") {
-		t.Errorf("platform-cli missing from migration priority section:\n%s", migrationSection)
-	}
-	if !strings.Contains(migrationSection, "active") {
-		t.Errorf("expected active status label in migration priority, got:\n%s", migrationSection)
-	}
+	mustContain(t, got, "| **All** | **5** | **2** | **0** | **7** | **6** | **0** | **1** |")
+	mustContain(t, got, "**Most stars:** platform-cli 88 · oss-tooling 12")
 }
 
 // TestArchiveHint exercises the four-level triage logic with explicit
@@ -206,24 +157,24 @@ func TestRenderCheckCell(t *testing.T) {
 		want string
 	}{
 		{
-			name: "success with URL renders as linked emoji + relative time",
+			name: "success with URL renders as linked emoji + short age",
 			c:    ComplianceCheck{Status: "success", CompletedAt: &twoHoursAgo, URL: "https://example/run/1"},
-			want: "[✅ 2 hours ago](https://example/run/1)",
+			want: "[✅ 2 h](https://example/run/1)",
 		},
 		{
-			name: "failure with URL renders as linked red emoji + relative time",
+			name: "failure with URL renders as linked red emoji + short age",
 			c:    ComplianceCheck{Status: "failure", CompletedAt: &twoHoursAgo, URL: "https://example/run/2"},
-			want: "[❌ 2 hours ago](https://example/run/2)",
+			want: "[❌ 2 h](https://example/run/2)",
 		},
 		{
 			name: "in_progress with URL is a linked hourglass",
 			c:    ComplianceCheck{Status: "in_progress", URL: "https://example/run/3"},
-			want: "[⏳ in progress](https://example/run/3)",
+			want: "[⏳ running](https://example/run/3)",
 		},
 		{
 			name: "in_progress without URL is unlinked",
 			c:    ComplianceCheck{Status: "in_progress"},
-			want: "⏳ in progress",
+			want: "⏳ running",
 		},
 		{
 			name: "no_run is the bare em-dash phrase, no link",
@@ -310,7 +261,8 @@ func TestGenerateReport_WithDiffFrom(t *testing.T) {
 	}
 
 	out := filepath.Join(t.TempDir(), "summary.md")
-	if err := GenerateReport("testdata", out, ReportOptions{DiffFrom: prevDir}); err != nil {
+	opts := ReportOptions{DiffFrom: prevDir, ArchiveURL: "https://example.org/archive"}
+	if err := GenerateReport("testdata", out, opts); err != nil {
 		t.Fatalf("GenerateReport: %v", err)
 	}
 	got, err := os.ReadFile(out)
@@ -318,9 +270,13 @@ func TestGenerateReport_WithDiffFrom(t *testing.T) {
 		t.Fatalf("read output: %v", err)
 	}
 	s := string(got)
-	mustContain(t, s, "## Changes since previous snapshot")
-	mustContain(t, s, "vs. previous:")
-	mustContain(t, s, "New repos since previous snapshot:")
+	// Everything but oss-tooling is new and public: it needs a look.
+	mustContain(t, s, "> **7 things to do** · 6 new public repos · 2 of 3 compliance checks need attention\\\n"+
+		"> Compared with 1 Apr 2026 · [previous report](https://example.org/archive/reports/2026-04-01-summary.md) · [data](https://example.org/archive/data/2026-05-01)\n")
+	mustContain(t, s, "2. 🆕 **6 repos became public**")
+	mustContain(t, s, "## Since 1 Apr\n\n- 🆕 **6 new public repos:** ancient-stuff, compliance-but-no-security,")
+	mustContain(t, s, "- ➕ Joined the compliance workflow: oss-tooling\n")
+	mustContain(t, s, "<summary>All changes</summary>\n\n### Became public\n")
 }
 
 func TestGenerateReport_KeepAndArchived(t *testing.T) {
@@ -358,27 +314,67 @@ func TestGenerateReport_KeepAndArchived(t *testing.T) {
 	b, _ := os.ReadFile(out)
 	got := string(b)
 
-	archive := sliceBetween(got, "## Archive candidates", "### Kept on purpose")
-	if strings.Contains(archive, "[kept]") || !strings.Contains(archive, "[forgotten]") {
+	archive := sliceBetween(got, "## Archive candidates", "Kept on purpose")
+	if strings.Contains(archive, "[Org/kept]") || !strings.Contains(archive, "[Org/forgotten]") {
 		t.Errorf("archive candidates should list forgotten but not kept:\n%s", archive)
 	}
-	mustContain(t, got, "| Org | [kept](")
-	mustContain(t, got, "| Still referenced by partners |")
-
-	// The archived repo is counted, but nowhere else.
-	mustContain(t, got, "| Org | 3 | 2 | 1 | 6 | 3 | 3 | 1 |")
-	for _, section := range []string{"## Compliance status", "## Primary languages", "## Top 20 most-starred repositories"} {
-		if strings.Contains(sliceBetween(got, section, "\n## "), "gone-quiet") || strings.Contains(sliceBetween(got, section, "\n## "), "Cobol") {
-			t.Errorf("archived repo leaks into %s", section)
-		}
+	mustContain(t, got, "- [Org/kept](): Still referenced by partners\n")
+	if strings.Contains(sliceBetween(got, "## To do", "## Status"), "kept") {
+		t.Errorf("a kept repo is no to-do")
 	}
 
+	// The archived repo is counted, but nowhere else.
+	// The archived repo is counted, but appears nowhere else.
+	mustContain(t, got, "| Org | 3 | 2 | 1 | 6 | 3 | 1 | 1 |")
+	if n := strings.Count(got, "gone-quiet"); n != 0 {
+		t.Errorf("archived repo appears %d times", n)
+	}
+	mustNotContain(t, got, "Cobol")
+
 	// Only "live" is an active own public repo: the fork and the private
-	// repo stay out of the header.
-	mustContain(t, got, "Compliance workflow adoption: **0 / 1 active own public repos (0%)** (Org 0 / 1)")
-	mustContain(t, got, "Security policy: **1 / 1 active own public repos (100%)**")
-	mustContain(t, got, "Default branch protected: **1 / 1 active own public repos (100%)**")
-	mustContain(t, got, "License compliance: **1 / 1 active own public repos (100%) — including stale: 3 / 3 (100%)**")
+	// repo stay out of the status table.
+	mustContain(t, got, "| Compliance workflow | 🔴 0 / 1 | 0 / 1 |")
+	mustContain(t, got, "| Security policy | ✅ 1 / 1 | 1 / 1 |")
+	mustContain(t, got, "| Protected default branch | ✅ 1 / 1 | 1 / 1 |")
+	mustContain(t, got, "| Compliance checks green | – | – |")
+	mustContain(t, got, "_No repository uses the central compliance workflow._")
+}
+
+func TestGenerateReport_ArchiveAnnounced(t *testing.T) {
+	t.Parallel()
+
+	collected := time.Date(2027, 1, 20, 2, 0, 0, 0, time.UTC)
+	stale := collected.AddDate(-3, 0, 0)
+	in := t.TempDir()
+	inv := OrgInventory{Org: "Org", CollectedAt: collected, SchemaVersion: 1, Repositories: []Repository{
+		{Org: "Org", Name: "due", FullName: "Org/due", URL: "u/due", Visibility: "public", HasLicense: true, Stars: 50, PushedAt: stale, CollectedAt: collected},
+		{Org: "Org", Name: "later", FullName: "Org/later", URL: "u/later", Visibility: "public", HasLicense: true, Stars: 50, PushedAt: stale, CollectedAt: collected},
+		{Org: "Org", Name: "undecided", FullName: "Org/undecided", URL: "u/undecided", Visibility: "public", HasLicense: true, Stars: 50, PushedAt: stale, CollectedAt: collected},
+	}}
+	body, _ := json.Marshal(inv)
+	if err := os.WriteFile(filepath.Join(in, "Org.json"), body, 0o644); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	out := filepath.Join(t.TempDir(), "summary.md")
+	opts := ReportOptions{Announced: map[string]time.Time{
+		"Org/due":   time.Date(2027, 1, 15, 0, 0, 0, 0, time.UTC),
+		"Org/later": time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC),
+	}}
+	if err := GenerateReport(in, out, opts); err != nil {
+		t.Fatalf("GenerateReport: %v", err)
+	}
+	b, _ := os.ReadFile(out)
+	got := string(b)
+
+	todo := sliceBetween(got, "## To do", "## Status")
+	mustContain(t, todo, "1. 🗄️ **Archive now: 1 repo past its announced date**\\\n   [due](u/due)\\\n")
+	mustContain(t, todo, "2. 🗄️ **Archive or keep: 1 stale repo**\\\n   [undecided](u/undecided)\\\n")
+	if strings.Contains(todo, "later") {
+		t.Errorf("an archival announced for later is no to-do:\n%s", todo)
+	}
+	mustContain(t, got, "| [Org/due](u/due) | Jan 2024 | 50 | ⏰ Announced date passed: archive now |")
+	mustContain(t, got, "| [Org/later](u/later) | Jan 2024 | 50 | Announced: archive on 1 Mar 2027 |")
+	mustContain(t, got, "| [Org/undecided](u/undecided) | Jan 2024 | 50 | Popular: ask the owner |")
 }
 
 func TestGenerateReport_EmptyInput(t *testing.T) {
@@ -395,8 +391,9 @@ func TestGenerateReport_EmptyInput(t *testing.T) {
 		t.Fatalf("read output: %v", err)
 	}
 	got := string(body)
-	mustContain(t, got, "# OSS Inventory Report")
-	mustContain(t, got, "_None._")
+	mustContain(t, got, "# OSS inventory · ")
+	mustContain(t, got, "> **Nothing to do** · no compliance checks yet\n")
+	mustContain(t, got, "✅ Nothing to do.")
 }
 
 func TestGenerateReport_SkipsInvalidJSON(t *testing.T) {

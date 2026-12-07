@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -23,12 +24,17 @@ type Inventory struct {
 	// Keep maps "<org>/<repo>" to the reason it stays unarchived although
 	// it is stale. The report lists these apart from the archive candidates.
 	Keep map[string]string
+	// ArchiveAnnounced maps "<org>/<repo>" to the date its archival was
+	// announced for. Until then the report shows it as announced; after
+	// that it asks for the archival.
+	ArchiveAnnounced map[string]time.Time
 }
 
 type inventoryFile struct {
-	Orgs     []string          `yaml:"orgs"`
-	Excludes []string          `yaml:"excludes"`
-	Keep     map[string]string `yaml:"keep"`
+	Orgs             []string          `yaml:"orgs"`
+	Excludes         []string          `yaml:"excludes"`
+	Keep             map[string]string `yaml:"keep"`
+	ArchiveAnnounced map[string]string `yaml:"archive_announced"`
 }
 
 // LoadInventory reads and parses an inventory YAML file. A missing file
@@ -48,10 +54,22 @@ func LoadInventory(path string) (*Inventory, error) {
 			return nil, fmt.Errorf("parse %q: keep entry %q needs the form <org>/<repo>: <reason>", path, repo)
 		}
 	}
+	announced := map[string]time.Time{}
+	for repo, date := range raw.ArchiveAnnounced {
+		d, err := time.Parse("2006-01-02", date)
+		if strings.Count(repo, "/") != 1 || err != nil {
+			return nil, fmt.Errorf("parse %q: archive_announced entry %q needs the form <org>/<repo>: YYYY-MM-DD", path, repo)
+		}
+		if _, kept := raw.Keep[repo]; kept {
+			return nil, fmt.Errorf("parse %q: %q is both kept and announced for archival", path, repo)
+		}
+		announced[repo] = d
+	}
 	return &Inventory{
-		Orgs:     raw.Orgs,
-		Excludes: NewExcludes(raw.Excludes),
-		Keep:     raw.Keep,
+		Orgs:             raw.Orgs,
+		Excludes:         NewExcludes(raw.Excludes),
+		Keep:             raw.Keep,
+		ArchiveAnnounced: announced,
 	}, nil
 }
 

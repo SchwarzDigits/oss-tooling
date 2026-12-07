@@ -67,6 +67,35 @@ func TestLoadInventory_Keep(t *testing.T) {
 	}
 }
 
+func TestLoadInventory_ArchiveAnnounced(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "inventory.yml")
+	if err := os.WriteFile(path, []byte("archive_announced:\n  SchwarzIT/go-template: 2027-01-15\n"), 0o644); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	cfg, err := LoadInventory(path)
+	if err != nil {
+		t.Fatalf("LoadInventory: %v", err)
+	}
+	if got := cfg.ArchiveAnnounced["SchwarzIT/go-template"]; got.Format("2006-01-02") != "2027-01-15" {
+		t.Errorf("ArchiveAnnounced[SchwarzIT/go-template] = %v", got)
+	}
+
+	for _, bad := range []string{
+		"archive_announced:\n  go-template: 2027-01-15\n",
+		"archive_announced:\n  SchwarzIT/go-template: mid January\n",
+		"keep:\n  SchwarzIT/go-template: still used\narchive_announced:\n  SchwarzIT/go-template: 2027-01-15\n",
+	} {
+		if err := os.WriteFile(path, []byte(bad), 0o644); err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+		if _, err := LoadInventory(path); err == nil {
+			t.Errorf("expected an error for %q", bad)
+		}
+	}
+}
+
 func TestLoadInventoryOrEmpty_MissingFile(t *testing.T) {
 	t.Parallel()
 
