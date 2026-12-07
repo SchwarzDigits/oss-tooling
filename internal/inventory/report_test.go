@@ -48,8 +48,8 @@ func TestGenerateReport_FromFixtures(t *testing.T) {
 		"2. ⚖️ **1 public repo without a LICENSE**",
 		"3. 🔓 **2 repos without a protected default branch (SchwarzDigits)**",
 		"4. 📄 **2 repos without a security policy (SchwarzDigits)**",
-		"5. 🗄️ **Archive: 1 stale repo**\\\n   [ancient-stuff]",
-		"6. 🗄️ **Still needed? 1 stale repo**\\\n   [fork-of-something]",
+		"5. 🗄️ **Archive: 1 repo without activity for over two years**\\\n   [ancient-stuff]",
+		"6. 🗄️ **Still needed? 1 stale fork**\\\n   [fork-of-something]",
 	} {
 		if !strings.Contains(todo, want) {
 			t.Errorf("To do lacks %q:\n%s", want, todo)
@@ -74,15 +74,15 @@ func TestGenerateReport_FromFixtures(t *testing.T) {
 	// Next to onboard: most stars first, owners without the CO suffix,
 	// committers marked; the fork is left out and said so.
 	onboard := sliceBetween(got, "## Next to onboard", "## Archive candidates")
-	if !strings.Contains(onboard, "| [SchwarzIT/platform-cli](https://github.com/SchwarzIT/platform-cli) | 88 | @platform-cli-team |") ||
+	if !strings.Contains(onboard, "| [SchwarzIT/platform-cli](https://github.com/SchwarzIT/platform-cli) | 88 | 🟢 6 days | @platform-cli-team |") ||
 		!strings.Contains(onboard, "@bob (committer)") || strings.Contains(onboard, "fork-of-something") {
 		t.Errorf("unexpected onboarding section:\n%s", onboard)
 	}
 	mustContain(t, onboard, "Not listed: 1 fork (out of scope)")
 
 	// Archive candidates: oldest first, with a suggestion.
-	mustContain(t, got, "| [SchwarzIT/fork-of-something](https://github.com/SchwarzIT/fork-of-something) | Jun 2021 | 0 | Fork: check whether upstream still matters |")
-	mustContain(t, got, "| [SchwarzDigits/ancient-stuff](https://github.com/SchwarzDigits/ancient-stuff) | Mar 2022 | 2 | Archive |")
+	mustContain(t, got, "| [SchwarzIT/fork-of-something](https://github.com/SchwarzIT/fork-of-something) | 🔴 Jun 2021 | 0 | Fork: check whether upstream still matters |")
+	mustContain(t, got, "| [SchwarzDigits/ancient-stuff](https://github.com/SchwarzDigits/ancient-stuff) | 🔴 Mar 2022 | 2 | Announce, then archive |")
 
 	mustContain(t, got, "| **All** | **5** | **2** | **0** | **7** | **6** | **0** | **1** |")
 	mustContain(t, got, "**Most stars:** platform-cli 88 · oss-tooling 12")
@@ -102,32 +102,32 @@ func TestArchiveHint(t *testing.T) {
 		{
 			name: "fork beats every other rule",
 			repo: Repository{IsFork: true, Stars: 100, PushedAt: now.AddDate(-3, 0, 0)},
-			want: "Fork — check if upstream still relevant",
+			want: hintFork,
 		},
 		{
-			name: "popular repo with stars > 5",
+			name: "two years without activity -> archive, stars or not",
 			repo: Repository{Stars: 50, PushedAt: now.AddDate(-3, 0, 0)},
-			want: "Decision needed",
+			want: hintArchive,
 		},
 		{
-			name: "popular repo with forks > 5",
-			repo: Repository{Forks: 12, PushedAt: now.AddDate(-3, 0, 0)},
-			want: "Decision needed",
-		},
-		{
-			name: "ancient and unpopular -> archive recommended",
-			repo: Repository{Stars: 2, PushedAt: now.AddDate(-3, 0, 0)},
-			want: "Archive recommended",
-		},
-		{
-			name: "12-24 month range -> possibly still active",
+			name: "12-24 month range -> ask first",
 			repo: Repository{Stars: 2, PushedAt: now.AddDate(0, -18, 0)},
-			want: "Possibly still active — verify before archiving",
+			want: hintRecent,
 		},
 		{
 			name: "exactly at 24-month boundary rolls into archive",
 			repo: Repository{Stars: 2, PushedAt: now.Add(-730 * 24 * time.Hour)},
-			want: "Archive recommended",
+			want: hintArchive,
+		},
+		{
+			name: "bot pushes do not count",
+			repo: Repository{Stars: 2, PushedAt: now.AddDate(0, 0, -1), LastCommitAt: now.AddDate(0, 0, -1), LastHumanCommitAt: now.AddDate(-3, 0, 0)},
+			want: hintArchive,
+		},
+		{
+			name: "a release counts",
+			repo: Repository{Stars: 2, PushedAt: now.AddDate(0, 0, -1), LastCommitAt: now.AddDate(0, 0, -1), LastHumanCommitAt: now.AddDate(-3, 0, 0), LatestReleaseAt: now.AddDate(0, -18, 0)},
+			want: hintRecent,
 		},
 	}
 	for _, tc := range cases {
@@ -411,13 +411,13 @@ func TestGenerateReport_ArchiveAnnounced(t *testing.T) {
 
 	todo := sliceBetween(got, "## To do", "## Status")
 	mustContain(t, todo, "1. 🗄️ **Archive now: 1 repo past its announced date**\\\n   [due](u/due)\\\n")
-	mustContain(t, todo, "2. 🗄️ **Archive or keep: 1 stale repo**\\\n   [undecided](u/undecided)\\\n")
+	mustContain(t, todo, "2. 🗄️ **Archive: 1 repo without activity for over two years**\\\n   [undecided](u/undecided)\\\n")
 	if strings.Contains(todo, "later") {
 		t.Errorf("an archival announced for later is no to-do:\n%s", todo)
 	}
-	mustContain(t, got, "| [Org/due](u/due) | Jan 2024 | 50 | ⏰ Announced date passed: archive now |")
-	mustContain(t, got, "| [Org/later](u/later) | Jan 2024 | 50 | Announced: archive on 1 Mar 2027 |")
-	mustContain(t, got, "| [Org/undecided](u/undecided) | Jan 2024 | 50 | Popular: ask the owner |")
+	mustContain(t, got, "| [Org/due](u/due) | 🔴 Jan 2024 | 50 | ⏰ Announced date passed: archive now |")
+	mustContain(t, got, "| [Org/later](u/later) | 🔴 Jan 2024 | 50 | Announced: archive on 1 Mar 2027 |")
+	mustContain(t, got, "| [Org/undecided](u/undecided) | 🔴 Jan 2024 | 50 | Announce, note it in the README, then archive |")
 }
 
 func TestGenerateReport_Licenses(t *testing.T) {

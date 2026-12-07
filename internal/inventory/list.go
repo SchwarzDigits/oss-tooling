@@ -139,6 +139,20 @@ func translateNode(n gh.OrgRepoNode, org string, now time.Time) Repository {
 	}
 	r.ActiveContributors90d = len(authors)
 
+	// Last commit, last human commit and latest release: see LastActivity.
+	for i, c := range cmt.Recent.Nodes {
+		if i == 0 {
+			r.LastCommitAt = c.CommittedDate.Time
+		}
+		if !c.IsBot() {
+			r.LastHumanCommitAt = c.CommittedDate.Time
+			break
+		}
+	}
+	if n.LatestRelease != nil {
+		r.LatestReleaseAt = n.LatestRelease.PublishedAt.Time
+	}
+
 	// Root tree: docs and manifests.
 	hasLicenseFile := false
 	for _, e := range n.RootTree.Tree.Entries {

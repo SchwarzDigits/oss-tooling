@@ -80,6 +80,8 @@ type reportData struct {
 
 	ArchiveCandidates []archiveRow
 	Kept              []keptRow
+	// GoingStale lists repositories that turn stale within three months.
+	GoingStale string
 
 	Inventory      []inventoryRow
 	InventoryTotal inventoryRow
@@ -116,18 +118,19 @@ type complianceRow struct {
 }
 
 type onboardRow struct {
-	Repo  string // Markdown link
-	Stars int
-	Owner string
+	Repo     string // Markdown link
+	Stars    int
+	Activity string
+	Owner    string
 }
 
 type archiveRow struct {
 	Repo       string // Markdown link, with a lock for private repositories
-	LastPush   string
+	Activity   string
 	Stars      int
 	Suggestion string
 
-	pushedAt time.Time
+	lastActivity time.Time
 }
 
 type keptRow struct {
@@ -223,7 +226,7 @@ func buildReport(repos []Repository, orgs []string, diff *Diff, opts ReportOptio
 	if now.IsZero() {
 		now = generated
 	}
-	staleCutoff := now.Add(-365 * 24 * time.Hour)
+	staleCutoff := now.Add(-staleAfter)
 	names := newNamer(repos)
 	for _, r := range repos {
 		if !contains(orgs, r.Org) {
@@ -238,7 +241,7 @@ func buildReport(repos []Repository, orgs []string, diff *Diff, opts ReportOptio
 	}
 
 	// The repositories the program is about: own public ones, not
-	// archived, pushed in the last year.
+	// archived, with activity in the last year.
 	var scoped []Repository
 	for _, r := range repos {
 		if ownPublic(r) && repoStatus(r, staleCutoff) == "active" {
@@ -251,8 +254,9 @@ func buildReport(repos []Repository, orgs []string, diff *Diff, opts ReportOptio
 	checks := complianceRows(repos, names, now)
 	data.Checks = checks
 	data.ChecksSummary, data.ChecksOpen = checksSummary(repos, checks, now)
-	data.Onboard, data.OnboardMore, data.OnboardNote = onboardRows(repos, scoped)
+	data.Onboard, data.OnboardMore, data.OnboardNote = onboardRows(repos, scoped, now)
 	data.ArchiveCandidates, data.Kept = archiveRows(repos, opts, now, staleCutoff)
+	data.GoingStale = goingStale(repos, opts, names, now)
 	data.Inventory, data.InventoryTotal = inventoryRows(repos, orgs, staleCutoff)
 	data.LanguagesLine, data.StarsLine = statsLines(repos, names)
 
@@ -532,9 +536,8 @@ func todos(repos, scoped []Repository, orgs []string, diff *Diff, opts ReportOpt
 	groups := []struct {
 		hint, title, action string
 	}{
-		{hintArchive, "Archive: %s", "No push for over two years and little interest. Archive them, or add them to `keep` in `config/inventory.yml`."},
-		{hintPopular, "Archive or keep: %s", "Decide with the owners, see [Archive candidates](#archive-candidates)."},
-		{hintRecent, "Still in use? %s", "Ask the owners. If they stay, add them to `keep` in `config/inventory.yml`."},
+		{hintArchive, "Archive: %s without activity for over two years", "Announce it: public repos get an issue with a deadline of six weeks, private ones a note to the last committer; see [Archive candidates](#archive-candidates). Then add them to `archive_announced` in `config/inventory.yml`, or to `keep`."},
+		{hintRecent, "Still maintained? %s without activity for over a year", "Ask the owners. If they stay, add them to `keep` in `config/inventory.yml`."},
 		{hintFork, "Still needed? %s", "Check whether the upstream project still matters."},
 	}
 	for _, g := range groups {
@@ -554,10 +557,14 @@ func todos(repos, scoped []Repository, orgs []string, diff *Diff, opts ReportOpt
 		if len(rs) == 0 {
 			continue
 		}
-		sort.Slice(rs, func(i, j int) bool { return rs[i].PushedAt.Before(rs[j].PushedAt) })
+		sort.Slice(rs, func(i, j int) bool { return rs[i].LastActivity().Before(rs[j].LastActivity()) })
+		noun := plural(len(rs), "repo", "repos")
+		if g.hint == hintFork {
+			noun = plural(len(rs), "stale fork", "stale forks")
+		}
 		out = append(out, todo{
 			Icon:   "🗄️",
-			Title:  fmt.Sprintf(g.title, plural(len(rs), "stale repo", "stale repos")),
+			Title:  fmt.Sprintf(g.title, noun),
 			Detail: names.links(rs),
 			Action: g.action,
 		})
@@ -687,7 +694,7 @@ func checksHeadline(rows []complianceRow) string {
 // onboardRows lists the active own public repositories without the
 // workflow, most stars first: the first five, the rest, and a note on what
 // is left out.
-func onboardRows(repos, scoped []Repository) (top, more []onboardRow, note string) {
+func onboardRows(repos, scoped []Repository, now time.Time) (top, more []onboardRow, note string) {
 	var rs []Repository
 	for _, r := range scoped {
 		if !r.UsesComplianceWorkflow {
@@ -701,7 +708,7 @@ func onboardRows(repos, scoped []Repository) (top, more []onboardRow, note strin
 		return rs[i].FullName < rs[j].FullName
 	})
 	for i, r := range rs {
-		row := onboardRow{Repo: fmt.Sprintf("[%s](%s)", r.FullName, r.URL), Stars: r.Stars, Owner: ownerCell(r)}
+		row := onboardRow{Repo: fmt.Sprintf("[%s](%s)", r.FullName, r.URL), Stars: r.Stars, Activity: activityCell(r, now), Owner: ownerCell(r)}
 		if i < 5 {
 			top = append(top, row)
 		} else {
@@ -736,7 +743,7 @@ func archiveRows(repos []Repository, opts ReportOptions, now, staleCutoff time.T
 		if r.Visibility != "public" {
 			link += " 🔒"
 		}
-		suggestion := suggestions[archiveHint(r, now)]
+		suggestion := archiveSuggestion(r, now)
 		if d, ok := opts.Announced[r.FullName]; ok {
 			suggestion = "Announced: archive on " + d.Format("2 Jan 2006")
 			if !now.Before(d) {
@@ -744,23 +751,46 @@ func archiveRows(repos []Repository, opts ReportOptions, now, staleCutoff time.T
 			}
 		}
 		rows = append(rows, archiveRow{
-			Repo:       link,
-			LastPush:   r.PushedAt.Format("Jan 2006"),
-			Stars:      r.Stars,
-			Suggestion: suggestion,
-			pushedAt:   r.PushedAt,
+			Repo:         link,
+			Activity:     activityCell(r, now),
+			Stars:        r.Stars,
+			Suggestion:   suggestion,
+			lastActivity: r.LastActivity(),
 		})
 	}
-	sort.Slice(rows, func(i, j int) bool { return rows[i].pushedAt.Before(rows[j].pushedAt) })
+	sort.Slice(rows, func(i, j int) bool { return rows[i].lastActivity.Before(rows[j].lastActivity) })
 	sort.Slice(kept, func(i, j int) bool { return kept[i].Repo < kept[j].Repo })
 	return rows, kept
 }
 
-var suggestions = map[string]string{
-	hintArchive: "Archive",
-	hintPopular: "Popular: ask the owner",
-	hintRecent:  "Recent: check whether still used",
-	hintFork:    "Fork: check whether upstream still matters",
+// goingStale lists the repositories that turn stale within three months,
+// least time left first: asking their owners now is cheaper than deciding
+// about them later. Forks and kept repositories are left out.
+func goingStale(repos []Repository, opts ReportOptions, names namer, now time.Time) string {
+	var rs []Repository
+	for _, r := range repos {
+		age := now.Sub(r.LastActivity())
+		if r.IsArchived || r.IsFork || age < goingStaleAfter || age >= staleAfter {
+			continue
+		}
+		if _, kept := opts.Keep[r.FullName]; kept {
+			continue
+		}
+		rs = append(rs, r)
+	}
+	sort.Slice(rs, func(i, j int) bool { return rs[i].LastActivity().Before(rs[j].LastActivity()) })
+	var items []string
+	for _, r := range rs {
+		item := fmt.Sprintf("%s (%s", names.link(r), monthsSince(r, now))
+		if r.Visibility != "public" {
+			item += ", 🔒"
+		}
+		if keptAliveByBots(r) {
+			item += ", 🤖"
+		}
+		items = append(items, item+")")
+	}
+	return strings.Join(items, ", ")
 }
 
 func inventoryRows(repos []Repository, orgs []string, staleCutoff time.Time) ([]inventoryRow, inventoryRow) {
@@ -1001,28 +1031,43 @@ func ownerCell(r Repository) string {
 
 // Kinds of archive candidates, from archiveHint.
 const (
-	hintFork    = "Fork — check if upstream still relevant"
-	hintPopular = "Decision needed"
-	hintArchive = "Archive recommended"
-	hintRecent  = "Possibly still active — verify before archiving"
+	hintFork    = "fork"
+	hintArchive = "archive"
+	hintRecent  = "recent"
 )
 
 // archiveHint sorts a stale repository into the kind of decision it needs.
 // Forks get their own kind because the question turns on upstream
-// activity, not stars. Popular repos (more than 5 stars or forks) need the
-// owner. The rest is archived when untouched for 24 months; between 12 and
-// 24 months, someone should check first.
+// activity. Repositories without activity for two years are to be
+// archived; stars decide only how (see archiveSuggestion). Those stale
+// for less than that may still be maintained: ask first.
 func archiveHint(r Repository, now time.Time) string {
-	if r.IsFork {
+	switch {
+	case r.IsFork:
 		return hintFork
-	}
-	if r.Stars > 5 || r.Forks > 5 {
-		return hintPopular
-	}
-	if now.Sub(r.PushedAt) >= 730*24*time.Hour {
+	case now.Sub(r.LastActivity()) >= archiveAfter:
 		return hintArchive
+	default:
+		return hintRecent
 	}
-	return hintRecent
+}
+
+// archiveSuggestion says what to do with a stale repository.
+func archiveSuggestion(r Repository, now time.Time) string {
+	switch archiveHint(r, now) {
+	case hintFork:
+		return "Fork: check whether upstream still matters"
+	case hintRecent:
+		return "Ask the owner whether it is still maintained"
+	}
+	switch {
+	case r.Visibility != "public":
+		return "Tell the last committer, then archive"
+	case r.Stars >= popularStars:
+		return "Announce, note it in the README, then archive"
+	default:
+		return "Announce, then archive"
+	}
 }
 
 // repoStatus returns the unified lifecycle state for a repo. Archived
@@ -1032,7 +1077,7 @@ func repoStatus(r Repository, staleCutoff time.Time) string {
 	if r.IsArchived {
 		return "archived"
 	}
-	if r.PushedAt.Before(staleCutoff) {
+	if r.LastActivity().Before(staleCutoff) {
 		return "stale"
 	}
 	return "active"
