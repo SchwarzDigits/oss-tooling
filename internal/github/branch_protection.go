@@ -3,60 +3,106 @@ package github
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/url"
+	"strings"
 
 	gogithub "github.com/google/go-github/v66/github"
 )
 
+// Sources of default-branch protection, as recorded in BranchProtectionResult.
+const (
+	// ProtectionRuleset: at least one active ruleset, of the repository or
+	// the organization, has rules for the branch.
+	ProtectionRuleset = "ruleset"
+	// ProtectionBranchRule: GitHub marks the branch protected, and no ruleset
+	// applies, so a branch protection rule does.
+	ProtectionBranchRule = "branch_rule"
+)
+
 // BranchProtectionResult is the fail-soft return from GetDefaultBranchProtection.
-// ErrMessage is empty on success or on the "no rule defined" 404 case.
+// Source names what protects the branch and is empty when nothing does.
+// ErrMessage is empty unless a lookup failed.
 type BranchProtectionResult struct {
 	Protected  bool
+	Source     string
 	ErrMessage string
 }
 
-// GetDefaultBranchProtection asks GitHub whether the default branch has a
-// protection rule. It is fail-soft: per-repo errors are returned as data,
-// never as a Go error. The only failure modes that propagate are context
-// cancellation (which the caller handles) and Go-level programming bugs.
+// GetDefaultBranchProtection reports whether the default branch is protected,
+// by a ruleset or a branch protection rule.
+//
+// It uses two endpoints that need read access only: "Get a branch", whose
+// protected flag is set by branch protection rules and rulesets alike, and
+// "Get rules for a branch", which returns the rules of every active ruleset
+// that applies, including organization rulesets. The endpoint for the branch
+// protection rule itself needs admin rights, which an inventory token should
+// not have.
+//
+// It is fail-soft: per-repo errors are returned as data, never as a Go error.
 func GetDefaultBranchProtection(ctx context.Context, c *gogithub.Client, owner, repo, branch string) BranchProtectionResult {
 	if branch == "" {
-		return BranchProtectionResult{Protected: false, ErrMessage: "no default branch"}
+		return BranchProtectionResult{ErrMessage: "no default branch"}
 	}
 
-	res, err := WithRetry(ctx, func(ctx context.Context) (*gogithub.Protection, error) {
-		p, _, err := c.Repositories.GetBranchProtection(ctx, owner, repo, branch)
-		return p, err
+	b, err := WithRetry(ctx, func(ctx context.Context) (*gogithub.Branch, error) {
+		b, _, err := c.Repositories.GetBranch(ctx, owner, repo, branch, 1)
+		return b, err
 	})
-	if err == nil && res != nil {
-		return BranchProtectionResult{Protected: true}
+	if err != nil {
+		return BranchProtectionResult{ErrMessage: lookupError("branch", err)}
+	}
+	protected := b.GetProtected()
+
+	// Decoded by hand: only the rule types matter here, and go-github's
+	// RepositoryRule decoder panics on rules it does not expect.
+	rules, err := WithRetry(ctx, func(ctx context.Context) ([]branchRule, error) {
+		u := fmt.Sprintf("repos/%s/%s/rules/branches/%s", owner, repo, url.PathEscape(branch))
+		req, err := c.NewRequest(http.MethodGet, u, nil)
+		if err != nil {
+			return nil, err
+		}
+		var rules []branchRule
+		_, err = c.Do(ctx, req, &rules)
+		return rules, err
+	})
+	if err != nil && !rulesetsUnavailable(err) {
+		// The answer from the branch is still worth keeping.
+		return BranchProtectionResult{Protected: protected, ErrMessage: lookupError("rules", err)}
 	}
 
+	switch {
+	case len(rules) > 0:
+		return BranchProtectionResult{Protected: true, Source: ProtectionRuleset}
+	case protected:
+		return BranchProtectionResult{Protected: true, Source: ProtectionBranchRule}
+	}
+	return BranchProtectionResult{}
+}
+
+// branchRule is the part of a rule from "Get rules for a branch" that is used.
+type branchRule struct {
+	Type string `json:"type"`
+}
+
+// rulesetsUnavailable reports whether GitHub refused the rules lookup because
+// the plan has no rulesets for this repository: private repositories on
+// GitHub Free. No ruleset can apply then, so this is an answer, not an error.
+func rulesetsUnavailable(err error) bool {
+	var ghErr *gogithub.ErrorResponse
+	return errors.As(err, &ghErr) && ghErr.Response != nil &&
+		ghErr.Response.StatusCode == http.StatusForbidden &&
+		strings.Contains(ghErr.Message, "Upgrade to GitHub Pro")
+}
+
+func lookupError(what string, err error) string {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		// Caller will see ctx.Err() through the surrounding pipeline.
-		return BranchProtectionResult{Protected: false, ErrMessage: "context canceled"}
+		return "context canceled"
 	}
-
-	// go-github translates the 404 "Branch not protected" body into a
-	// sentinel error rather than an *ErrorResponse. That's the same
-	// "no rule defined" state we treat as not-an-error.
-	if errors.Is(err, gogithub.ErrBranchNotProtected) {
-		return BranchProtectionResult{Protected: false}
-	}
-
 	var ghErr *gogithub.ErrorResponse
 	if errors.As(err, &ghErr) && ghErr.Response != nil {
-		switch ghErr.Response.StatusCode {
-		case http.StatusNotFound:
-			// No protection rule defined — that's a valid state, not an error.
-			return BranchProtectionResult{Protected: false}
-		case http.StatusForbidden:
-			return BranchProtectionResult{Protected: false, ErrMessage: "forbidden: token lacks admin:repo scope"}
-		}
+		return fmt.Sprintf("%s lookup: HTTP %d", what, ghErr.Response.StatusCode)
 	}
-
-	if err != nil {
-		return BranchProtectionResult{Protected: false, ErrMessage: err.Error()}
-	}
-	return BranchProtectionResult{Protected: false, ErrMessage: "unknown"}
+	return fmt.Sprintf("%s lookup: %v", what, err)
 }
