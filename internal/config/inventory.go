@@ -31,6 +31,9 @@ type Inventory struct {
 	// LicensesApproved maps "<org>/<repo>" to the license ID approved for
 	// it, as GitHub reports it, e.g. "GPL-3.0" or "NOASSERTION".
 	LicensesApproved map[string]string
+	// ProtectionExempt maps "<org>/<repo>" to the reason `osstool protect`
+	// leaves its default branch without the baseline ruleset.
+	ProtectionExempt map[string]string
 }
 
 type inventoryFile struct {
@@ -39,6 +42,7 @@ type inventoryFile struct {
 	Keep             map[string]string `yaml:"keep"`
 	ArchiveAnnounced map[string]string `yaml:"archive_announced"`
 	LicensesApproved map[string]string `yaml:"licenses_approved"`
+	ProtectionExempt map[string]string `yaml:"protection_exempt"`
 }
 
 // LoadInventory reads and parses an inventory YAML file. A missing file
@@ -74,12 +78,18 @@ func LoadInventory(path string) (*Inventory, error) {
 			return nil, fmt.Errorf("parse %q: licenses_approved entry %q needs the form <org>/<repo>: <license ID>", path, repo)
 		}
 	}
+	for repo, reason := range raw.ProtectionExempt {
+		if strings.Count(repo, "/") != 1 || strings.TrimSpace(reason) == "" {
+			return nil, fmt.Errorf("parse %q: protection_exempt entry %q needs the form <org>/<repo>: <reason>", path, repo)
+		}
+	}
 	return &Inventory{
 		Orgs:             raw.Orgs,
 		Excludes:         NewExcludes(raw.Excludes),
 		Keep:             raw.Keep,
 		ArchiveAnnounced: announced,
 		LicensesApproved: raw.LicensesApproved,
+		ProtectionExempt: raw.ProtectionExempt,
 	}, nil
 }
 

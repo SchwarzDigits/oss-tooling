@@ -20,6 +20,7 @@ license status, and key compliance signals.
 | `cmd/osstool` | Command-line entry point |
 | `internal/inventory` | Repository enumeration and metadata collection |
 | `internal/github` | GitHub API client (GraphQL-first) |
+| `internal/protect` | Baseline protection of default branches |
 
 More components will be added over time.
 
@@ -110,6 +111,8 @@ archive_announced:
   SchwarzIT/go-template: 2027-01-15
 licenses_approved:
   SchwarzDigits/natrium: EUPL-1.2
+protection_exempt:
+  SchwarzIT/some-mirror: Force-pushed by the mirror job.
 ```
 
 `orgs` are the default list scanned by `osstool inventory run`; the
@@ -137,6 +140,10 @@ license therefore asks again.
 announced to the owners for. Until then the report shows the repo as
 announced instead of asking for a decision; from that date on it asks to
 archive it. A repo can't be both kept and announced.
+
+`protection_exempt` maps `<org>/<repo>` to the reason `osstool protect`
+leaves the repo's default branch alone (see below). The report then
+lists no unprotected default branch for it.
 
 `keep` maps `<org>/<repo>` to the reason a stale repo stays unarchived.
 The report lists those repos with their reason under **Kept on purpose**
@@ -256,6 +263,42 @@ underlying `LikelyOwnerSource` field on the JSON snapshot is one of
 `codeowners`, `top_committer_recent`, or empty (renaming the older
 `top_committer_90d` value — readers handling old snapshots can treat
 any `top_committer_*` value as the same source class).
+
+### Protecting default branches
+
+`osstool protect` gives every public repository of the organizations that
+is neither archived nor a fork a repository ruleset named **OSS baseline**.
+It blocks force pushes to the default branch and its deletion, and does
+nothing else: no required reviews, no required checks. Owners add what
+their project needs in rulesets of their own; rules add up, and the
+strictest applies. Organization rulesets would do this centrally, but
+GitHub offers them on the Team and Enterprise plans only.
+
+```bash
+# What would change, with a read-only token
+./bin/osstool protect --dry-run
+
+# Apply, with a token that has "Administration: write"
+./bin/osstool protect --orgs SchwarzIT
+```
+
+The command touches its own ruleset only, found by name:
+
+- a repository without it gets it;
+- where an owner disabled it, it applies again, so switching it off to
+  force-push or to rename the default branch lasts until the next run;
+- where an owner removed one of its two rules, the rule is added back;
+  rules, bypass actors and conditions an owner added stay.
+
+A repository that has to go without it, a mirror that is force-pushed for
+instance, belongs in `protection_exempt`. Deleting the ruleset is no way
+out: the next run creates it again. Private repositories are skipped,
+since GitHub Free enforces no rulesets there.
+
+The nightly run lives in the private `oss-inventory` repository and uses
+a GitHub App that has "Administration: write" and nothing more: that
+permission would also allow deleting repositories, so it stays out of
+this public repository and its logs.
 
 ### Make targets
 

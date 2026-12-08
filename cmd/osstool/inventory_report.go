@@ -32,6 +32,7 @@ func newInventoryReportCmd() *cobra.Command {
 				Keep:             cfg.Keep,
 				Announced:        cfg.ArchiveAnnounced,
 				LicensesApproved: cfg.LicensesApproved,
+				ProtectionExempt: cfg.ProtectionExempt,
 				ArchiveURL:       strings.TrimRight(f.archiveURL, "/"),
 			}
 			if f.licenses != "" {
