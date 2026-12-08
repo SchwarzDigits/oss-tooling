@@ -51,6 +51,10 @@ type ReportOptions struct {
 	// "https://github.com/SchwarzDigits/oss-inventory/blob/main". When set,
 	// the report links the previous report and its own data.
 	ArchiveURL string
+	// ProtectionExempt maps "<org>/<repo>" to the reason its default branch
+	// goes without the baseline ruleset of `osstool protect`. An unprotected
+	// default branch is no to-do there.
+	ProtectionExempt map[string]string
 }
 
 // reportData is the model the template renders. Most cells are pre-rendered
@@ -480,7 +484,7 @@ func todos(repos, scoped []Repository, orgs []string, diff *Diff, opts ReportOpt
 	for _, org := range orgs {
 		var unprotected []Repository
 		for _, r := range sortedByName(scoped) {
-			if r.Org == org && !r.DefaultBranchProtected {
+			if _, exempt := opts.ProtectionExempt[r.FullName]; r.Org == org && !r.DefaultBranchProtected && !exempt {
 				unprotected = append(unprotected, r)
 			}
 		}
@@ -489,7 +493,7 @@ func todos(repos, scoped []Repository, orgs []string, diff *Diff, opts ReportOpt
 				Icon:   "🔓",
 				Title:  fmt.Sprintf("%s (%s)", plural(len(unprotected), "repo without a protected default branch", "repos without a protected default branch"), org),
 				Detail: names.links(unprotected),
-				Action: "Add them to a ruleset of the organization.",
+				Action: "The nightly protect run in oss-inventory adds the baseline ruleset to every public repo. If a repo stays here, check that run, or exempt the repo in `protection_exempt`.",
 			})
 		}
 	}

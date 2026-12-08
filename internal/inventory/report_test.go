@@ -420,6 +420,33 @@ func TestGenerateReport_ArchiveAnnounced(t *testing.T) {
 	mustContain(t, got, "| [Org/undecided](u/undecided) | 🔴 Jan 2024 | 50 | Announce, note it in the README, then archive |")
 }
 
+func TestGenerateReport_ProtectionExempt(t *testing.T) {
+	t.Parallel()
+
+	collected := time.Date(2027, 1, 20, 2, 0, 0, 0, time.UTC)
+	recent := collected.AddDate(0, 0, -3)
+	in := t.TempDir()
+	inv := OrgInventory{Org: "Org", CollectedAt: collected, SchemaVersion: 1, Repositories: []Repository{
+		{Org: "Org", Name: "open", FullName: "Org/open", URL: "u/open", Visibility: "public", HasLicense: true, HasSecurity: true, PushedAt: recent, CollectedAt: collected},
+		{Org: "Org", Name: "mirror", FullName: "Org/mirror", URL: "u/mirror", Visibility: "public", HasLicense: true, HasSecurity: true, PushedAt: recent, CollectedAt: collected},
+	}}
+	body, _ := json.Marshal(inv)
+	if err := os.WriteFile(filepath.Join(in, "Org.json"), body, 0o644); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	out := filepath.Join(t.TempDir(), "summary.md")
+	opts := ReportOptions{ProtectionExempt: map[string]string{"Org/mirror": "force-pushed by the mirror job"}}
+	if err := GenerateReport(in, out, opts); err != nil {
+		t.Fatalf("GenerateReport: %v", err)
+	}
+	b, _ := os.ReadFile(out)
+	todo := sliceBetween(string(b), "## To do", "## Status")
+	mustContain(t, todo, "🔓 **1 repo without a protected default branch (Org)**\\\n   [open](u/open)\\\n   → The nightly protect run")
+	if strings.Contains(todo, "mirror") {
+		t.Errorf("an exempt repo is no to-do:\n%s", todo)
+	}
+}
+
 func TestGenerateReport_Licenses(t *testing.T) {
 	t.Parallel()
 

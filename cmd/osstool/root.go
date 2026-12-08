@@ -22,5 +22,6 @@ and writes structured metadata plus a Markdown summary report.`,
 	})))
 
 	cmd.AddCommand(newInventoryCmd())
+	cmd.AddCommand(newProtectCmd())
 	return cmd
 }

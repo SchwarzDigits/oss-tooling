@@ -118,6 +118,30 @@ func TestLoadInventory_LicensesApproved(t *testing.T) {
 	}
 }
 
+func TestLoadInventory_ProtectionExempt(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "inventory.yml")
+	if err := os.WriteFile(path, []byte("protection_exempt:\n  SchwarzIT/mirror: force-pushed by the mirror job\n"), 0o644); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	cfg, err := LoadInventory(path)
+	if err != nil {
+		t.Fatalf("LoadInventory: %v", err)
+	}
+	if got := cfg.ProtectionExempt["SchwarzIT/mirror"]; got != "force-pushed by the mirror job" {
+		t.Errorf("ProtectionExempt[SchwarzIT/mirror] = %q", got)
+	}
+	for _, body := range []string{"protection_exempt:\n  mirror: reason\n", "protection_exempt:\n  SchwarzIT/mirror: \"\"\n"} {
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+		if _, err := LoadInventory(path); err == nil {
+			t.Errorf("expected an error for %q", body)
+		}
+	}
+}
+
 func TestLoadInventoryOrEmpty_MissingFile(t *testing.T) {
 	t.Parallel()
 
