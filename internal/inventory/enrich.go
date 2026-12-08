@@ -71,10 +71,10 @@ func enrichRepo(ctx context.Context, c *gh.Clients, r *Repository, announced boo
 	return nil
 }
 
-// warnLevel is the level for a failed lookup on r. The nightly run's log is
-// public, as oss-tooling is, so the names of private repositories must not
-// appear in it: their warnings go to the debug level, which the run does
-// not print.
+// warnLevel is the level for a failed lookup on r. The names of private
+// repositories must not appear in a log that may be public, a run in a
+// public repository or a local one shared for help: their warnings go to
+// the debug level, which is not printed by default.
 func warnLevel(r *Repository) slog.Level {
 	if r.Visibility == "public" {
 		return slog.LevelWarn
