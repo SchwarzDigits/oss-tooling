@@ -24,8 +24,6 @@ orgs:
 excludes:
   - "*/.github"                       # org-default health files
   - SchwarzDigits/oss-compliance      # the central workflow definition itself
-  - SchwarzDigits/oss-inventory       # data-only repo, no code
-  - SchwarzDigits/cla-signatures      # data-only repo, no software
 
 # Stale repos that stay unarchived on purpose, with the reason.
 #

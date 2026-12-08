@@ -80,7 +80,10 @@ output/summary.md   # produced by `inventory report`
 The nightly run lives in the private `oss-inventory` repository
 (`.github/workflows/inventory.yml` there), as do the protection and
 archival runs: their data names private repositories, and their GitHub
-App may change every repository. It collects one organization per job
+App may change every repository. That repository belongs to the
+organization `schwarzdigits-ospo`, which holds only the program's own
+private repositories, so that their Actions minutes do not compete with
+any team's. It collects one organization per job
 with that app, scoped down to read access, and writes the snapshot, the
 report and its issues to `oss-inventory` with the workflow's own token;
 no personal token is involved. It keeps every snapshot and report of the

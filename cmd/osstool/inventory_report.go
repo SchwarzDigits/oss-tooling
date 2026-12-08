@@ -59,6 +59,6 @@ func newInventoryReportCmd() *cobra.Command {
 	cmd.Flags().StringVar(&f.licenses, "license-classifications", "",
 		"optional: ORT license classifications file (license-classifications.yml of oss-compliance) — checks each own public repo's license against it")
 	cmd.Flags().StringVar(&f.archiveURL, "archive-url", "",
-		"optional: web address of the published reports and snapshots, e.g. https://github.com/SchwarzDigits/oss-inventory/blob/main — adds links to the previous report and the data")
+		"optional: web address of the published reports and snapshots, e.g. https://github.com/schwarzdigits-ospo/oss-inventory/blob/main — adds links to the previous report and the data")
 	return cmd
 }

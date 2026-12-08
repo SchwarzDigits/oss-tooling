@@ -48,7 +48,7 @@ type ReportOptions struct {
 	LicensesApproved map[string]string
 	// ArchiveURL is the web address of the repository the reports and
 	// snapshots are published to, e.g.
-	// "https://github.com/SchwarzDigits/oss-inventory/blob/main". When set,
+	// "https://github.com/schwarzdigits-ospo/oss-inventory/blob/main". When set,
 	// the report links the previous report and its own data.
 	ArchiveURL string
 	// ProtectionExempt maps "<org>/<repo>" to the reason its default branch
