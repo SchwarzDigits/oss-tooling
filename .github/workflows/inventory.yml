@@ -77,6 +77,7 @@ jobs:
           if [ -n "${prev}" ]; then
             echo "Comparing with the snapshot of ${prev}."
             args=(--diff-from "oss-inventory/data/${prev}")
+            echo "PREV_SNAPSHOT=oss-inventory/data/${prev}" >> "${GITHUB_ENV}"
           else
             echo "No earlier snapshot, the report has no diff."
           fi
@@ -89,6 +90,37 @@ jobs:
             --archive-url https://github.com/SchwarzDigits/oss-inventory/blob/main "${args[@]}"
           # Not in the step summary: this repository is public, and so is the
           # run's page, but the report names private repositories.
+
+      - name: Open an issue per repo that became public
+        # One issue per repository, in oss-inventory, with what the
+        # inventory knows about it and a checklist, so that the committee
+        # gets notified and someone looks at what was published. The
+        # repositories are public, so their names in this public log are
+        # no secret. A repository published again after its issue was
+        # closed reopens that issue.
+        if: env.PREV_SNAPSHOT != ''
+        env:
+          GH_TOKEN: ${{ secrets.OSS_TOOLING_TOKEN }}
+          ALERT_REPO: SchwarzDigits/oss-inventory
+        run: |
+          set -euo pipefail
+          ./bin/osstool inventory public-alerts --from "${PREV_SNAPSHOT}" --to ./output/latest \
+            --license-classifications license-classifications.yml > public-alerts.json
+          jq -c '.[]' public-alerts.json | while read -r alert; do
+            TITLE=$(jq -r .title <<<"${alert}")
+            export TITLE
+            jq -r .body <<<"${alert}" > alert-body.md
+            found=$(gh issue list -R "${ALERT_REPO}" --state all --search "in:title \"${TITLE}\"" \
+              --json number,title,state --jq 'map(select(.title == env.TITLE)) | .[0] // empty | "\(.number) \(.state)"')
+            if [ -z "${found}" ]; then
+              gh issue create -R "${ALERT_REPO}" --title "${TITLE}" --body-file alert-body.md
+            elif [ "${found#* }" = "CLOSED" ]; then
+              gh issue reopen "${found% *}" -R "${ALERT_REPO}" \
+                --comment "Public again as of $(date -u +%Y-%m-%d). Current state:"$'\n\n'"$(cat alert-body.md)"
+            else
+              echo "${TITLE}: issue #${found% *} is open already."
+            fi
+          done
 
       - name: Open, update or close the compliance alert issue
         # Keeps exactly one open issue in oss-inventory that lists every repo
