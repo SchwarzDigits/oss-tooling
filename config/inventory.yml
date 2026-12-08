@@ -43,6 +43,7 @@ archive_announced:
   SchwarzIT/go-template: 2027-01-15
   SchwarzIT/java-code-review: 2027-01-15
   SchwarzIT/kotlin-rfc9457-problem-details: 2027-01-15
+  SchwarzIT/swift-network-debugger: 2027-01-15 # SchwarzIT/swift-network-debugger#9
 
 # Licenses approved for own public repos, as GitHub reports them.
 #
