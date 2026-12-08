@@ -91,6 +91,19 @@ type Repository struct {
 
 	LikelyOwner       string `json:"likely_owner,omitempty"`
 	LikelyOwnerSource string `json:"likely_owner_source,omitempty"`
+
+	// ArchivalIssue is the announcement of the repository's archival, for
+	// repositories in archive_announced only.
+	ArchivalIssue *ArchivalIssue `json:"archival_issue,omitempty"`
+}
+
+// ArchivalIssue is an archival announcement as the inventory saw it.
+type ArchivalIssue struct {
+	URL    string `json:"url"`
+	Closed bool   `json:"closed,omitempty"`
+	// Replies lists who commented, apart from the announcement's author
+	// and bots: an objection, perhaps, to be read before archiving.
+	Replies []string `json:"replies,omitempty"`
 }
 
 // ComplianceChecks splits the central Compliance workflow's two real checks

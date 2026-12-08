@@ -420,6 +420,42 @@ func TestGenerateReport_ArchiveAnnounced(t *testing.T) {
 	mustContain(t, got, "| [Org/undecided](u/undecided) | 🔴 Jan 2024 | 50 | Announce, note it in the README, then archive |")
 }
 
+func TestGenerateReport_ArchiveAnswered(t *testing.T) {
+	t.Parallel()
+
+	collected := time.Date(2027, 1, 20, 2, 0, 0, 0, time.UTC)
+	stale := collected.AddDate(-3, 0, 0)
+	in := t.TempDir()
+	inv := OrgInventory{Org: "Org", CollectedAt: collected, SchemaVersion: 1, Repositories: []Repository{
+		{Org: "Org", Name: "objected", FullName: "Org/objected", URL: "u/objected", Visibility: "public", HasLicense: true, PushedAt: stale, CollectedAt: collected,
+			ArchivalIssue: &ArchivalIssue{URL: "u/objected/issues/1", Replies: []string{"alice"}}},
+		{Org: "Org", Name: "closed", FullName: "Org/closed", URL: "u/closed", Visibility: "public", HasLicense: true, PushedAt: stale, CollectedAt: collected,
+			ArchivalIssue: &ArchivalIssue{URL: "u/closed/issues/2", Closed: true}},
+		{Org: "Org", Name: "silent", FullName: "Org/silent", URL: "u/silent", Visibility: "public", HasLicense: true, PushedAt: stale, CollectedAt: collected,
+			ArchivalIssue: &ArchivalIssue{URL: "u/silent/issues/3"}},
+		{Org: "Org", Name: "gone", FullName: "Org/gone", URL: "u/gone", Visibility: "public", IsArchived: true, PushedAt: stale, CollectedAt: collected},
+	}}
+	body, _ := json.Marshal(inv)
+	if err := os.WriteFile(filepath.Join(in, "Org.json"), body, 0o644); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	out := filepath.Join(t.TempDir(), "summary.md")
+	date := time.Date(2027, 1, 15, 0, 0, 0, 0, time.UTC)
+	opts := ReportOptions{Announced: map[string]time.Time{"Org/objected": date, "Org/closed": date, "Org/silent": date, "Org/gone": date}}
+	if err := GenerateReport(in, out, opts); err != nil {
+		t.Fatalf("GenerateReport: %v", err)
+	}
+	b, _ := os.ReadFile(out)
+	got := string(b)
+
+	todo := sliceBetween(got, "## To do", "## Status")
+	mustContain(t, todo, "1. 💬 **2 archival announcements got an answer**\\\n   [closed](u/closed) ([announcement closed](u/closed/issues/2)), [objected](u/objected) ([1 reply from `alice`](u/objected/issues/1))\\\n")
+	mustContain(t, todo, "2. 🗄️ **Archive now: 1 repo past its announced date**\\\n   [silent](u/silent)\\\n   → Run the workflow *Archive due repos*")
+	mustContain(t, todo, "3. 🧹 **1 archived repo still in `archive_announced`**\\\n   [gone](u/gone)\\\n")
+	mustContain(t, got, "| [Org/objected](u/objected) | 🔴 Jan 2024 | 0 | 💬 Announced, 1 reply from `alice`: read it first ([issue](u/objected/issues/1)) |")
+	mustContain(t, got, "| [Org/silent](u/silent) | 🔴 Jan 2024 | 0 | ⏰ Announced date passed: archive now ([issue](u/silent/issues/3)) |")
+}
+
 func TestGenerateReport_ProtectionExempt(t *testing.T) {
 	t.Parallel()
 
