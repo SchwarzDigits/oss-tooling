@@ -50,6 +50,12 @@ export GITHUB_TOKEN=ghp_xxx
   --diff-from ./output/2026-04-30 \
   --output ./output/summary.md
 
+# List the repos that became public since a previous snapshot, as
+# issues to open (JSON: repo, title, Markdown body with a checklist)
+./bin/osstool inventory public-alerts \
+  --from ./output/2026-04-30 \
+  --to ./output/latest
+
 # Compare two snapshots directly and emit a Markdown diff
 ./bin/osstool inventory diff \
   --from ./output/2026-04-30 \
@@ -154,6 +160,18 @@ Excluded repos are dropped at collection time, so they never appear in
 the per-org JSON snapshots or the report. Snapshots taken before a repo
 was added to the excludes will still contain it; the diff sub-command
 will surface the one-time disappearance as a "Repositories removed" entry.
+
+### Became public
+
+Besides the report, the nightly workflow opens an issue in
+`oss-inventory` for every repo that became public since the previous
+snapshot, added as public or made public (forks and archived repos left
+out): "Became public: <org>/<repo>". It lists what the inventory knows,
+owner, license verdict, README, security policy, compliance workflow,
+branch protection, and a checklist to work through before closing it.
+An issue opens once per repo; if a repo is published again after its
+issue was closed, the issue reopens. Owners are named in backticks, not
+mentioned, as they may not see the private repository.
 
 ### Report sections
 
