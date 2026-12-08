@@ -77,14 +77,19 @@ output/
 output/summary.md   # produced by `inventory report`
 ```
 
-The nightly workflow (`.github/workflows/inventory.yml`) copies the
-snapshot and the report to the private `oss-inventory` repository. There
-it keeps every snapshot and report of the last 30 days and, from before,
-the first of each month; the git history keeps the rest.
-`reports/latest.md` is always the newest report. The report is not
-written to the run's step summary: this repository and its runs are
-public, the report names private repositories. For the same reason,
-lookup warnings about private repositories are logged at debug level.
+The nightly run lives in the private `oss-inventory` repository
+(`.github/workflows/inventory.yml` there), as do the protection and
+archival runs: their data names private repositories, and their GitHub
+App may change every repository. It collects one organization per job
+with that app, scoped down to read access, and writes the snapshot, the
+report and its issues to `oss-inventory` with the workflow's own token;
+no personal token is involved. It keeps every snapshot and report of the
+last 30 days and, from before, the first of each month; the git history
+keeps the rest. `reports/latest.md` is always the newest report.
+
+Lookup warnings about private repositories are logged at debug level, so
+that a run in a public repository, a local one shared for help say,
+does not name them.
 
 The per-repo JSON schema includes a `compliance_checks` object (with
 `secrets_vuln` and `license` sub-objects, each carrying `status`,
@@ -314,10 +319,10 @@ instance, belongs in `protection_exempt`. Deleting the ruleset is no way
 out: the next run creates it again. Private repositories are skipped,
 since GitHub Free enforces no rulesets there.
 
-The nightly run lives in the private `oss-inventory` repository and uses
-a GitHub App that has "Administration: write" and nothing more: that
-permission would also allow deleting repositories, so it stays out of
-this public repository and its logs.
+The nightly run lives in the private `oss-inventory` repository and asks
+the app for "Administration: write" only. That permission would also
+allow deleting repositories, so it stays out of this public repository
+and its logs.
 
 ### Archiving stale repositories
 
