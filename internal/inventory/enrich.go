@@ -12,7 +12,7 @@ import (
 // Each helper is fail-soft: errors are logged at WARN and the corresponding
 // fields are left zero-valued. The Go error return is reserved for ctx
 // cancellation, which the surrounding worker pool propagates upward.
-func enrichRepo(ctx context.Context, c *gh.Clients, r *Repository) error {
+func enrichRepo(ctx context.Context, c *gh.Clients, r *Repository, announced bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -28,6 +28,15 @@ func enrichRepo(ctx context.Context, c *gh.Clients, r *Repository) error {
 	r.BranchProtectionError = res.ErrMessage
 
 	logger := slog.Default()
+
+	if announced {
+		is, err := gh.FindArchivalIssue(ctx, c.REST, r.Org, r.Name)
+		if err != nil {
+			logger.Log(ctx, warnLevel(r), "archival issue lookup failed", "repo", r.FullName, "err", err)
+		} else if is != nil {
+			r.ArchivalIssue = &ArchivalIssue{URL: is.URL, Closed: is.Closed, Replies: is.Replies}
+		}
+	}
 
 	if r.UsesComplianceWorkflow {
 		checks, err := gh.GetComplianceCheckStatuses(ctx, c.REST, r.Org, r.Name, r.ComplianceWorkflowFile)

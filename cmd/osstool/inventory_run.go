@@ -76,6 +76,10 @@ Requires the GITHUB_TOKEN environment variable.`,
 				OutputDir:   f.output,
 				Exclude:     f.exclude,
 				IsExcluded:  cfg.Excludes.IsExcluded,
+				Announced: func(fullName string) bool {
+					_, ok := cfg.ArchiveAnnounced[fullName]
+					return ok
+				},
 			}
 
 			start := time.Now()

@@ -27,7 +27,11 @@ type Collector struct {
 	// (org, repo) and returns true to drop the repo from collection. This is
 	// the hook for the YAML excludes config (org/name + */name patterns).
 	IsExcluded func(org, repo string) bool
-	Now        func() time.Time
+	// Announced, if non-nil, reports whether the archival of a repository
+	// ("<org>/<repo>") was announced; the announcement issue is read for
+	// those.
+	Announced func(fullName string) bool
+	Now       func() time.Time
 }
 
 // Run processes orgs sequentially. Per-repo enrichment is parallel within
@@ -75,7 +79,7 @@ func (c *Collector) Run(ctx context.Context, orgs []string) (Summary, error) {
 		}
 
 		if err := runPool(ctx, repos, c.Concurrency, func(ctx context.Context, r *Repository) error {
-			return enrichRepo(ctx, c.Clients, r)
+			return enrichRepo(ctx, c.Clients, r, c.Announced != nil && c.Announced(r.FullName))
 		}); err != nil {
 			return summary, err
 		}

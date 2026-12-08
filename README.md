@@ -21,6 +21,7 @@ license status, and key compliance signals.
 | `internal/inventory` | Repository enumeration and metadata collection |
 | `internal/github` | GitHub API client (GraphQL-first) |
 | `internal/protect` | Baseline protection of default branches |
+| `internal/archive` | Archival announcements and due archivals |
 
 More components will be added over time.
 
@@ -317,6 +318,36 @@ The nightly run lives in the private `oss-inventory` repository and uses
 a GitHub App that has "Administration: write" and nothing more: that
 permission would also allow deleting repositories, so it stays out of
 this public repository and its logs.
+
+### Archiving stale repositories
+
+A repo without activity for two years is announced, then archived:
+
+```bash
+# Open the announcement, an issue in the repo addressed to its owner,
+# for six weeks from today (or --date); --dry-run prints it instead.
+# Use your own token: the announcement comes from a person.
+./bin/osstool archive announce --repo SchwarzIT/some-repo --snapshot ./output/latest
+
+# Once the date has passed: archive what nobody answered for.
+./bin/osstool archive due --dry-run
+```
+
+`announce` words the issue by the repo's visibility and stars (from 25
+stars it offers a note in the README pointing to alternatives) and
+prints the line for `archive_announced`. The nightly inventory then reads
+the announcement of each announced repo, and the report sorts them:
+**answered** (someone other than its author commented, or it was
+closed) needs a person to read it and either reply or move the repo to
+`keep`; **due** asks to run the archival; **archived** asks to remove
+the line from the config.
+
+`archive due` archives a repo only when its date has passed and its
+announcement is open and unanswered. It comments on the announcement and
+closes it first, since an archived repo's issues are read-only. Starting
+it is the approval: in `oss-inventory` the workflow *Archive due repos*
+runs it only when someone starts it, with the token of the app that also
+protects default branches, which needs "Issues: write" for this.
 
 ### Make targets
 

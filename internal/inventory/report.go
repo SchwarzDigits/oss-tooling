@@ -520,19 +520,46 @@ func todos(repos, scoped []Repository, orgs []string, diff *Diff, opts ReportOpt
 		out = append(out, t)
 	}
 
-	// Announced archivals whose deadline has passed.
-	var due []Repository
+	// Announced archivals: answered, due, or done.
+	var answered, due, done []Repository
 	for _, r := range sortedByName(repos) {
-		if d, ok := opts.Announced[r.FullName]; ok && !r.IsArchived && !now.Before(d) {
+		d, ok := opts.Announced[r.FullName]
+		switch {
+		case !ok:
+		case r.IsArchived:
+			done = append(done, r)
+		case announcementAnswered(r):
+			answered = append(answered, r)
+		case !now.Before(d):
 			due = append(due, r)
 		}
+	}
+	if len(answered) > 0 {
+		var items []string
+		for _, r := range answered {
+			items = append(items, fmt.Sprintf("%s ([%s](%s))", names.link(r), answerNote(r), r.ArchivalIssue.URL))
+		}
+		out = append(out, todo{
+			Icon:   "💬",
+			Title:  plural(len(answered), "archival announcement got an answer", "archival announcements got an answer"),
+			Detail: strings.Join(items, ", "),
+			Action: "Read it. If the repo stays, move it from `archive_announced` to `keep` in `config/inventory.yml`; otherwise reply, and it is archived as planned.",
+		})
 	}
 	if len(due) > 0 {
 		out = append(out, todo{
 			Icon:   "🗄️",
 			Title:  "Archive now: " + plural(len(due), "repo past its announced date", "repos past their announced date"),
 			Detail: names.links(due),
-			Action: "Archive them and remove them from `archive_announced` in `config/inventory.yml`. If an owner objected, move them to `keep`.",
+			Action: "Run the workflow *Archive due repos* in oss-inventory: it closes the announcements and archives the repos nobody answered for.",
+		})
+	}
+	if len(done) > 0 {
+		out = append(out, todo{
+			Icon:   "🧹",
+			Title:  plural(len(done), "archived repo still in `archive_announced`", "archived repos still in `archive_announced`"),
+			Detail: names.links(done),
+			Action: "Remove them from `archive_announced` in `config/inventory.yml`.",
 		})
 	}
 
@@ -540,7 +567,7 @@ func todos(repos, scoped []Repository, orgs []string, diff *Diff, opts ReportOpt
 	groups := []struct {
 		hint, title, action string
 	}{
-		{hintArchive, "Archive: %s without activity for over two years", "Announce it: public repos get an issue with a deadline of six weeks, private ones a note to the last committer; see [Archive candidates](#archive-candidates). Then add them to `archive_announced` in `config/inventory.yml`, or to `keep`."},
+		{hintArchive, "Archive: %s without activity for over two years", "Announce it with `osstool archive announce`, an issue in the repo with six weeks' notice, and add the line it prints to `archive_announced` in `config/inventory.yml`. Or add the repo to `keep`."},
 		{hintRecent, "Still maintained? %s without activity for over a year", "Ask the owners. If they stay, add them to `keep` in `config/inventory.yml`."},
 		{hintFork, "Still needed? %s", "Check whether the upstream project still matters."},
 	}
@@ -750,8 +777,14 @@ func archiveRows(repos []Repository, opts ReportOptions, now, staleCutoff time.T
 		suggestion := archiveSuggestion(r, now)
 		if d, ok := opts.Announced[r.FullName]; ok {
 			suggestion = "Announced: archive on " + d.Format("2 Jan 2006")
-			if !now.Before(d) {
+			switch {
+			case announcementAnswered(r):
+				suggestion = "💬 Announced, " + answerNote(r) + ": read it first"
+			case !now.Before(d):
 				suggestion = "⏰ Announced date passed: archive now"
+			}
+			if r.ArchivalIssue != nil {
+				suggestion += fmt.Sprintf(" ([issue](%s))", r.ArchivalIssue.URL)
 			}
 		}
 		rows = append(rows, archiveRow{
@@ -1072,6 +1105,22 @@ func archiveSuggestion(r Repository, now time.Time) string {
 	default:
 		return "Announce, then archive"
 	}
+}
+
+// announcementAnswered reports whether someone answered the announcement
+// of the repository's archival, or closed it: a decision is needed before
+// archiving.
+func announcementAnswered(r Repository) bool {
+	return r.ArchivalIssue != nil && (len(r.ArchivalIssue.Replies) > 0 || r.ArchivalIssue.Closed)
+}
+
+// answerNote says how an announcement was answered: "reply from alice",
+// "announcement closed". Names are in backticks, not mentions.
+func answerNote(r Repository) string {
+	if len(r.ArchivalIssue.Replies) == 0 {
+		return "announcement closed"
+	}
+	return plural(len(r.ArchivalIssue.Replies), "reply", "replies") + " from `" + strings.Join(r.ArchivalIssue.Replies, "`, `") + "`"
 }
 
 // repoStatus returns the unified lifecycle state for a repo. Archived
