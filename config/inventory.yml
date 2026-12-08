@@ -62,4 +62,5 @@ licenses_approved:
 #
 # The report then lists no unprotected default branch for them.
 # Form: "<org>/<repo>": <reason>
-protection_exempt: {}
+protection_exempt:
+  SchwarzIT/onyx: The onyx team decides on the protection of its default branch itself. # agreed 2026-12-08
