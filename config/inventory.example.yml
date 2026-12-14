@@ -1,0 +1,46 @@
+# Example configuration for osstool.
+#
+# osstool reads config/inventory.yml by default, or the file given with
+# --config. Keep the real one in the repository that runs the tool, not
+# here: it holds an organization's decisions (approved licenses,
+# announced archivals, repos kept on purpose), which may name private
+# repositories. The Schwarz Digits configuration lives in the private
+# oss-inventory repository.
+#
+# The CLI also works without a configuration: a missing file is logged
+# and treated as "no defaults", and --orgs becomes mandatory.
+
+# Default orgs scanned by `inventory run` when --orgs is not given.
+orgs:
+  - example-org
+
+# Repos excluded from inventory and reporting: "<org>/<name>" for an exact
+# match, "*/<name>" for a name in any org.
+excludes:
+  - "*/.github"
+  - example-org/compliance-workflows
+
+# Stale repos that stay unarchived on purpose, with the reason. The report
+# lists them under "Kept on purpose" instead of among the archive
+# candidates.
+keep:
+  example-org/geodata: Data published once a year.
+
+# Stale repos whose archival was announced to the owners, with the date.
+# Until then the report shows them as announced; after that it asks to
+# archive them, and `osstool archive due` archives them.
+archive_announced:
+  example-org/old-library: 2027-01-15 # example-org/old-library#12
+
+# Licenses approved for own public repos, as GitHub reports them.
+# Permissive and public-domain licenses need no entry; any other license
+# does, for the exact repo and license ID. "NOASSERTION" approves a
+# license text GitHub does not recognize. A forbidden license cannot be
+# approved.
+licenses_approved:
+  example-org/server: AGPL-3.0 # approved 2026-12-14
+
+# Public repos whose default branch `osstool protect` leaves alone, with
+# the reason.
+protection_exempt:
+  example-org/mirror: Force-pushed by the mirror job.
