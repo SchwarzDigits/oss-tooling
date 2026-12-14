@@ -31,6 +31,7 @@ excludes:
 # archive candidates. Form: "<org>/<repo>": <reason>
 keep:
   SchwarzIT/geofeeds: Geofeed data registered in the RIPE database, updated 1–4 times a year.
+  SchwarzIT/java-code-review: Code review exercise, kept unchanged on purpose (SchwarzIT/java-code-review#9).
 
 # Stale repos whose archival was announced to the owners, with the date.
 #
@@ -38,9 +39,7 @@ keep:
 # decision; after that it asks to archive them. Remove a repo once it is
 # archived, or move it to keep if the owner objected.
 archive_announced:
-  SchwarzIT/go-template: 2027-01-15
-  SchwarzIT/java-code-review: 2027-01-15
-  SchwarzIT/kotlin-rfc9457-problem-details: 2027-01-15
+  SchwarzIT/go-template: 2027-04-30 # SchwarzIT/go-template#412
   SchwarzIT/swift-network-debugger: 2027-01-15 # SchwarzIT/swift-network-debugger#9
 
 # Licenses approved for own public repos, as GitHub reports them.
