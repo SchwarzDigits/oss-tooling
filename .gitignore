@@ -34,3 +34,6 @@ go.work.sum
 # Editor/IDE
 .idea/
 .vscode/
+# A real configuration names an organization's decisions; keep it in the
+# repository that runs the tool (see config/inventory.example.yml).
+/config/inventory.yml

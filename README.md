@@ -36,6 +36,7 @@ make build
 export GITHUB_TOKEN=ghp_xxx
 
 # Collect repositories using the orgs listed in config/inventory.yml
+# (copy config/inventory.example.yml to start one)
 ./bin/osstool inventory run
 
 # Or override the config and pass orgs on the command line
@@ -109,25 +110,30 @@ boundary on the upgrade.
 
 ### Configuration
 
-`config/inventory.yml` drives which orgs are scanned, which repos are
-excluded and which stale repos are kept on purpose:
+`osstool` reads `config/inventory.yml` by default; `--config <path>`
+points it elsewhere. The file says which orgs are scanned, which repos
+are excluded, and holds the decisions the report takes into account.
+This repository has no real configuration, only
+[`config/inventory.example.yml`](config/inventory.example.yml): a real
+one belongs in the repository that runs the tool, because its decisions
+may name private repositories. For Schwarz Digits that is the private
+`oss-inventory` repository; its history up to 2026-12-14 is in this
+repository's history of `config/inventory.yml`.
 
 ```yaml
 orgs:
-  - SchwarzDigits
-  - SchwarzIT
-  - siegelkern
+  - example-org
 excludes:
   - "*/.github"                      # any-org pattern
-  - SchwarzDigits/oss-compliance     # exact org/name pattern
+  - example-org/compliance-workflows # exact org/name pattern
 keep:
-  SchwarzIT/geofeeds: Data in the RIPE database, updated 1–4 times a year.
+  example-org/geodata: Data published once a year.
 archive_announced:
-  SchwarzIT/go-template: 2027-01-15
+  example-org/old-library: 2027-01-15
 licenses_approved:
-  SchwarzDigits/natrium: EUPL-1.2
+  example-org/server: AGPL-3.0
 protection_exempt:
-  SchwarzIT/some-mirror: Force-pushed by the mirror job.
+  example-org/mirror: Force-pushed by the mirror job.
 ```
 
 `orgs` are the default list scanned by `osstool inventory run`; the
@@ -137,9 +143,8 @@ definition, data-only repos, the org `.github` repo). Two pattern forms
 are supported: `<org>/<name>` for an exact match and `*/<name>` to match
 a name across any org. Comparisons are case-sensitive.
 
-Point at a different config with `--config <path>`. The CLI works
-without the file present — a missing config is logged and treated as
-"no defaults", in which case `--orgs` becomes mandatory.
+The CLI works without the file present — a missing config is logged and
+treated as "no defaults", in which case `--orgs` becomes mandatory.
 
 `licenses_approved` maps `<org>/<repo>` to the license ID approved for
 it, as GitHub reports it (`GPL-3.0`, or `NOASSERTION` for a text GitHub
